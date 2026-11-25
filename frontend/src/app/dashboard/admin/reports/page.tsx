@@ -251,29 +251,6 @@ export default function AdminReportsPage() {
     setAppliedEnd(endDate);
   }
 
-  function setPreset(days: number) {
-    const end = getToday();
-    const date = new Date(end + "T00:00:00");
-
-    if (days === 0) {
-      date.setDate(1);
-    } else {
-      date.setDate(date.getDate() - (days - 1));
-    }
-
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-
-    const start = `${year}-${month}-${day}`;
-
-    setStartDate(start);
-    setEndDate(end);
-    setAppliedStart(start);
-    setAppliedEnd(end);
-    setDateError("");
-  }
-
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8]">
       <AdminSidebar />

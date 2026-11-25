@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Sidebar from "@/components/receptionist/Sidebar";
 import Topbar from "@/components/receptionist/Topbar";
 
@@ -113,6 +113,17 @@ const formatDate = (date: string) =>
     year: "numeric",
   });
 
+const emptySubscribe = () => () => {};
+
+function getFormattedToday() {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date());
+}
+
 export default function CheckInOutPage() {
   const [stays, setStays] = useState<Stay[]>(initialStays);
   const [rooms, setRooms] = useState<Room[]>(initialRooms);
@@ -120,19 +131,7 @@ export default function CheckInOutPage() {
   const [selectedStay, setSelectedStay] = useState<Stay | null>(null);
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("All");
-  const [currentDate, setCurrentDate] = useState("");
-
-  // AUTOMATIC DATE
-  useEffect(() => {
-    const today = new Intl.DateTimeFormat("en-US", {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    }).format(new Date());
-
-    setCurrentDate(today);
-  }, []);
+  const currentDate = useSyncExternalStore(emptySubscribe, getFormattedToday, () => "");
 
   // SEARCH AND FILTER
   const filteredStays = useMemo(() => {
@@ -149,13 +148,6 @@ export default function CheckInOutPage() {
       return matchesSearch && matchesStatus;
     });
   }, [stays, search, filterStatus]);
-
-  // RESERVATION STATUS SUMMARY
-  const totalCheckIn = stays.filter((stay) => stay.status === "Confirmed").length;
-
-  const totalStaying = stays.filter((stay) => stay.status === "Checked-in").length;
-
-  const totalCheckOut = stays.filter((stay) => stay.status === "Completed").length;
 
   // ROOM STATUS SUMMARY
   const totalOccupied = rooms.filter((room) => room.status === "Occupied").length;
