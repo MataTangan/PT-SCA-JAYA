@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import { canViewFinancialReports, useAuthSession } from "@/lib/rbac";
 
 type Tab = "occupancy" | "transactions";
 type PaymentStatus = "Paid" | "Unpaid";
@@ -181,7 +182,12 @@ function getOccupancy(date: string) {
 }
 
 export default function AdminReportsPage() {
+  const { session } = useAuthSession();
+  const canViewFinancials = canViewFinancialReports(session?.role);
+
   const [activeTab, setActiveTab] = useState<Tab>("occupancy");
+  const effectiveTab: Tab =
+    activeTab === "transactions" && !canViewFinancials ? "occupancy" : activeTab;
 
   const [startDate, setStartDate] = useState(getMonthStart);
   const [endDate, setEndDate] = useState(getToday());
@@ -298,11 +304,11 @@ export default function AdminReportsPage() {
             {dateError && <p className="mb-4 text-xs text-red-600">{dateError}</p>}
 
             {/* Report Tabs */}
-            <div className="mb-5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+            <div className="mb-5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
               <button
                 onClick={() => setActiveTab("occupancy")}
                 className={`rounded-xl border px-4 py-3 text-sm font-semibold transition sm:px-5 ${
-                  activeTab === "occupancy"
+                  effectiveTab === "occupancy"
                     ? "border-[#192B35] bg-[#192B35] text-white"
                     : "border-[#E5D9C8] bg-white text-[#192B35] hover:bg-[#F7F3EC]"
                 }`}
@@ -310,20 +316,26 @@ export default function AdminReportsPage() {
                 Room Occupancy
               </button>
 
-              <button
-                onClick={() => setActiveTab("transactions")}
-                className={`rounded-xl border px-4 py-3 text-sm font-semibold transition sm:px-5 ${
-                  activeTab === "transactions"
-                    ? "border-[#192B35] bg-[#192B35] text-white"
-                    : "border-[#E5D9C8] bg-white text-[#192B35] hover:bg-[#F7F3EC]"
-                }`}
-              >
-                Transactions & Payments
-              </button>
+              {canViewFinancials ? (
+                <button
+                  onClick={() => setActiveTab("transactions")}
+                  className={`rounded-xl border px-4 py-3 text-sm font-semibold transition sm:px-5 ${
+                    effectiveTab === "transactions"
+                      ? "border-[#192B35] bg-[#192B35] text-white"
+                      : "border-[#E5D9C8] bg-white text-[#192B35] hover:bg-[#F7F3EC]"
+                  }`}
+                >
+                  Transactions &amp; Payments (Financial)
+                </button>
+              ) : (
+                <span className="inline-flex items-center rounded-xl border border-dashed border-[#E2D8C8] bg-[#FAF7F1] px-4 py-3 text-xs font-medium text-gray-500">
+                  Financial Revenue Reports (Super Admin Only)
+                </span>
+              )}
             </div>
 
             {/* OCCUPANCY TAB */}
-            {activeTab === "occupancy" && (
+            {effectiveTab === "occupancy" && (
               <>
                 {/* Occupancy Summary */}
                 <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 md:gap-4">
@@ -393,8 +405,8 @@ export default function AdminReportsPage() {
               </>
             )}
 
-            {/* TRANSACTIONS TAB */}
-            {activeTab === "transactions" && (
+            {/* TRANSACTIONS TAB (Super Admin only) */}
+            {effectiveTab === "transactions" && canViewFinancials && (
               <>
                 {/* Transaction Summary */}
                 <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 md:gap-4">

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import { canDeleteResources, canOverrideSystemPricing, useAuthSession } from "@/lib/rbac";
 
 type RoomStatus = "Available" | "Occupied" | "Reserved" | "Maintenance";
 type ActiveTab = "unit" | "type";
@@ -81,6 +82,10 @@ const formatRupiah = (value: number) =>
   }).format(value);
 
 export default function AdminRoomsPage() {
+  const { session } = useAuthSession();
+  const canDelete = canDeleteResources(session?.role);
+  const canOverridePricing = canOverrideSystemPricing(session?.role);
+
   const [rooms, setRooms] = useState<Room[]>(initialRooms);
   const [roomTypes, setRoomTypes] = useState<RoomType[]>(initialRoomTypes);
 
@@ -164,6 +169,11 @@ export default function AdminRoomsPage() {
     setShowRoomModal(true);
   }
 
+  function handleDeleteRoom(room: Room) {
+    if (!canDelete) return;
+    setRooms((current) => current.filter((item) => item.id !== room.id));
+  }
+
   // Save room unit
   function handleRoomSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -229,6 +239,11 @@ export default function AdminRoomsPage() {
       price: String(type.price),
     });
     setShowTypeModal(true);
+  }
+
+  function handleDeleteType(type: RoomType) {
+    if (!canDelete) return;
+    setRoomTypes((current) => current.filter((item) => item.id !== type.id));
   }
 
   // Save room type
@@ -318,6 +333,9 @@ export default function AdminRoomsPage() {
             </h1>
             <p className="mt-1 text-[13px] text-gray-500">
               Room types, units, facilities, status, and rates.
+              {canOverridePricing
+                ? " Super Admin privileges active: system pricing overrides and deletion enabled."
+                : ""}
             </p>
           </section>
 
@@ -355,7 +373,7 @@ export default function AdminRoomsPage() {
                     : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:bg-[#F5F0E8]"
                 }`}
               >
-                Room Types & Rates
+                Room Types &amp; Rates
               </button>
 
               <button
@@ -419,8 +437,8 @@ export default function AdminRoomsPage() {
                         <th className="w-[20%] px-2 py-3 font-medium">Room</th>
                         <th className="w-[22%] px-2 py-3 font-medium">Type</th>
                         <th className="w-[18%] px-2 py-3 font-medium">Floor</th>
-                        <th className="w-[22%] px-2 py-3 font-medium">Status</th>
-                        <th className="w-[12%] px-2 py-3 text-center font-medium">Actions</th>
+                        <th className="w-[20%] px-2 py-3 font-medium">Status</th>
+                        <th className="w-[14%] px-2 py-3 text-center font-medium">Actions</th>
                       </tr>
                     </thead>
 
@@ -445,12 +463,24 @@ export default function AdminRoomsPage() {
                               </span>
                             </td>
                             <td className="px-2 py-3 text-center">
-                              <button
-                                onClick={() => openEditRoom(room)}
-                                className="font-medium text-[#9A763D] hover:underline"
-                              >
-                                Edit
-                              </button>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRoom(room)}
+                                  className="font-medium text-[#9A763D] hover:underline"
+                                >
+                                  Edit
+                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteRoom(room)}
+                                    className="font-medium text-[#A15F55] hover:underline"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -482,9 +512,9 @@ export default function AdminRoomsPage() {
                         <th className="w-[14%] px-2 py-3 font-medium">Room Type</th>
                         <th className="w-[22%] px-2 py-3 font-medium">Description</th>
                         <th className="w-[10%] px-2 py-3 font-medium">Capacity</th>
-                        <th className="w-[21%] px-2 py-3 font-medium">Facilities</th>
-                        <th className="w-[17%] px-2 py-3 font-medium">Rate / Night</th>
-                        <th className="w-[11%] px-2 py-3 text-center font-medium">Actions</th>
+                        <th className="w-[20%] px-2 py-3 font-medium">Facilities</th>
+                        <th className="w-[16%] px-2 py-3 font-medium">Rate / Night</th>
+                        <th className="w-[13%] px-2 py-3 text-center font-medium">Actions</th>
                       </tr>
                     </thead>
 
@@ -508,12 +538,24 @@ export default function AdminRoomsPage() {
                               {formatRupiah(type.price)}
                             </td>
                             <td className="px-2 py-3 text-center">
-                              <button
-                                onClick={() => openEditType(type)}
-                                className="font-medium text-[#9A763D] hover:underline"
-                              >
-                                Edit
-                              </button>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditType(type)}
+                                  className="font-medium text-[#9A763D] hover:underline"
+                                >
+                                  Edit
+                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteType(type)}
+                                    className="font-medium text-[#A15F55] hover:underline"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -714,7 +756,9 @@ export default function AdminRoomsPage() {
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">Rate per Night (IDR)</label>
+                <label className="mb-2 block text-sm font-medium">
+                  Rate per Night (IDR){canOverridePricing ? " · System Override Enabled" : ""}
+                </label>
                 <input
                   required
                   type="number"

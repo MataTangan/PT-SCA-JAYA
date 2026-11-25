@@ -3,10 +3,10 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(20);
+select plan(31);
 
 -- ---------------------------------------------------------------------------
--- Anonymous visitor
+-- Anonymous visitor (3 assertions)
 -- ---------------------------------------------------------------------------
 set local role anon;
 
@@ -34,7 +34,7 @@ select throws_ok(
 reset role;
 
 -- ---------------------------------------------------------------------------
--- Guest
+-- Guest (legacy customer role) (7 assertions)
 -- ---------------------------------------------------------------------------
 select set_config(
   'request.jwt.claims',
@@ -102,7 +102,55 @@ select throws_ok(
 reset role;
 
 -- ---------------------------------------------------------------------------
--- Receptionist
+-- User (canonical customer role) (5 assertions)
+-- ---------------------------------------------------------------------------
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"11111111-1111-4111-8111-111111111104","role":"authenticated"}',
+  true
+);
+set local role authenticated;
+
+select is(
+  (select count(*)::integer from public.profiles),
+  1,
+  'a user sees only their own profile'
+);
+
+select cmp_ok(
+  (select count(*)::integer from public.reservations),
+  '>=',
+  1,
+  'a user sees their own reservations'
+);
+
+select is_empty(
+  $$ select id from public.reservations
+     where guest_id = '11111111-1111-4111-8111-111111111101' $$,
+  'a user cannot see another customer reservation'
+);
+
+select is(
+  (select (public.submit_own_payment(
+    '40000000-0000-4000-8000-000000000006',
+    'bank_transfer'::public.payment_method,
+    'BCA transfer ref 991'
+  )).status::text),
+  'unpaid',
+  'a user can submit own payment details without marking payment as paid'
+);
+
+select throws_ok(
+  $$ select public.report_revenue(current_date, current_date + 30) $$,
+  '42501',
+  null,
+  'a user cannot read financial revenue reports'
+);
+
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Receptionist (4 assertions)
 -- ---------------------------------------------------------------------------
 select set_config(
   'request.jwt.claims',
@@ -114,15 +162,15 @@ set local role authenticated;
 select cmp_ok(
   (select count(*)::integer from public.reservations),
   '>=',
-  5,
+  6,
   'a receptionist can read every seeded reservation'
 );
 
 select cmp_ok(
   (select count(*)::integer from public.profiles),
   '>=',
-  6,
-  'a receptionist can read guest profiles'
+  8,
+  'a receptionist can read user and guest profiles'
 );
 
 select throws_ok(
@@ -144,7 +192,7 @@ select throws_ok(
 reset role;
 
 -- ---------------------------------------------------------------------------
--- Housekeeping
+-- Housekeeping (4 assertions)
 -- ---------------------------------------------------------------------------
 select set_config(
   'request.jwt.claims',
@@ -182,7 +230,7 @@ select throws_ok(
 reset role;
 
 -- ---------------------------------------------------------------------------
--- Administrator
+-- Administrator (5 assertions)
 -- ---------------------------------------------------------------------------
 select set_config(
   'request.jwt.claims',
@@ -194,14 +242,70 @@ set local role authenticated;
 select cmp_ok(
   (select count(*)::integer from public.profiles),
   '>=',
-  6,
+  8,
   'an administrator can read every profile'
+);
+
+select ok(
+  (select public.report_occupancy(current_date - 30, current_date + 30))
+    ? 'total_rooms',
+  'an administrator can read occupancy reports'
+);
+
+select throws_ok(
+  $$ select public.report_revenue(current_date, current_date + 30) $$,
+  '42501',
+  null,
+  'an administrator cannot read financial revenue reports'
+);
+
+select throws_ok(
+  $$ update public.profiles
+     set role_id = '00000000-0000-4000-8000-000000000006'
+     where id = '22222222-2222-4222-8222-222222222203' $$,
+  '42501',
+  null,
+  'an administrator cannot escalate their own role to superadmin'
+);
+
+select is_empty(
+  $$ update public.profiles
+     set is_active = false
+     where id = '22222222-2222-4222-8222-222222222204'
+     returning id $$,
+  'an administrator cannot modify a superadmin profile'
+);
+
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Super Administrator (3 assertions)
+-- ---------------------------------------------------------------------------
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"22222222-2222-4222-8222-222222222204","role":"authenticated"}',
+  true
+);
+set local role authenticated;
+
+select cmp_ok(
+  (select count(*)::integer from public.profiles),
+  '>=',
+  8,
+  'a superadmin can read every profile'
 );
 
 select ok(
   (select public.report_revenue(current_date, current_date + 30))
     ? 'gross_reservation_value',
-  'an administrator can read revenue reports'
+  'a superadmin can read financial revenue reports'
+);
+
+select lives_ok(
+  $$ update public.profiles
+     set role_id = '00000000-0000-4000-8000-000000000002'
+     where id = '22222222-2222-4222-8222-222222222201' $$,
+  'a superadmin can update staff role assignments'
 );
 
 reset role;

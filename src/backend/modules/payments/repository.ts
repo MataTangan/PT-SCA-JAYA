@@ -48,6 +48,19 @@ export function createPaymentsRepository(client: SupabaseClient<Database>) {
       const result = await client.from("payments").update(patch).eq("id", id).select("*").single();
       return unwrapRequired(result, "Payment not found") as unknown as Payment;
     },
+
+    async submitOwnPayment(input: {
+      reservationId: string;
+      method: NonNullable<Payment["method"]>;
+      notes?: string | null;
+    }): Promise<Payment> {
+      const result = await client.rpc("submit_own_payment", {
+        p_reservation_id: input.reservationId,
+        p_method: input.method,
+        p_notes: input.notes ?? null,
+      });
+      return unwrapRequired(result, "Payment not found") as unknown as Payment;
+    },
   };
 }
 

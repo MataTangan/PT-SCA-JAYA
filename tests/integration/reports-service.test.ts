@@ -56,6 +56,39 @@ describe("reports service", () => {
     expect(summary.unpaidPayments).toBe(3);
   });
 
+  it("allows admin to read occupancy reports but restricts financial revenue reports to superadmin", async () => {
+    const adminMock = createMockSupabase({
+      tables: {
+        profiles: { data: { is_active: true, role: { slug: "admin" } }, error: null },
+      },
+      rpc: {
+        report_occupancy: { data: { total_rooms: 12, occupied_room_nights: 10 }, error: null },
+      },
+    });
+    const adminService = createReportsService(adminMock.client);
+
+    await expect(
+      adminService.getOccupancyReport({ from: "2026-11-01", to: "2026-11-30" }),
+    ).resolves.toMatchObject({ total_rooms: 12 });
+    await expect(
+      adminService.getRevenueReport({ from: "2026-11-01", to: "2026-11-30" }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+
+    const superMock = createMockSupabase({
+      tables: {
+        profiles: { data: { is_active: true, role: { slug: "superadmin" } }, error: null },
+      },
+      rpc: {
+        report_revenue: { data: { gross_reservation_value: 2500000 }, error: null },
+      },
+    });
+    const superService = createReportsService(superMock.client);
+
+    await expect(
+      superService.getRevenueReport({ from: "2026-11-01", to: "2026-11-30" }),
+    ).resolves.toMatchObject({ gross_reservation_value: 2500000 });
+  });
+
   it("surfaces dashboard query failures", async () => {
     const mock = createMockSupabase({
       tables: {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPaymentsService } from "../../src/backend/modules/payments/service";
-import { ConflictError, NotFoundError } from "../../src/backend/shared/errors";
+import { AuthorizationError, ConflictError, NotFoundError } from "../../src/backend/shared/errors";
 import { createMockSupabase } from "../helpers/mock-supabase";
 
 const reservationId = "40000000-0000-4000-8000-000000000001";
@@ -27,10 +27,52 @@ const payment = {
   updated_at: "2026-11-05T00:00:00.000Z",
 };
 
+const staffProfile = { data: { is_active: true, role: { slug: "receptionist" } }, error: null };
+const customerProfile = { data: { is_active: true, role: { slug: "user" } }, error: null };
+
 describe("payments service", () => {
+  it("rejects customers from creating or verifying staff payment records", async () => {
+    const mock = createMockSupabase({
+      tables: { profiles: customerProfile },
+    });
+    const service = createPaymentsService(mock.client);
+
+    await expect(
+      service.createPaymentRecord({ reservationId, method: "cash" }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(service.updatePaymentStatus({ paymentId, status: "paid" })).rejects.toBeInstanceOf(
+      AuthorizationError,
+    );
+  });
+
+  it("allows authenticated customers to submit their own payment method via RPC", async () => {
+    const mock = createMockSupabase({
+      rpc: {
+        submit_own_payment: {
+          data: { ...payment, method: "bank_transfer", notes: "BCA ref 123" },
+          error: null,
+        },
+      },
+    });
+    const service = createPaymentsService(mock.client);
+
+    const updated = await service.submitOwnPayment({
+      reservationId,
+      method: "bank_transfer",
+      notes: "BCA ref 123",
+    });
+
+    expect(updated.method).toBe("bank_transfer");
+    expect(mock.rpcCalls("submit_own_payment")[0]?.args).toEqual({
+      p_reservation_id: reservationId,
+      p_method: "bank_transfer",
+      p_notes: "BCA ref 123",
+    });
+  });
+
   it("rejects a missing reservation", async () => {
     const mock = createMockSupabase({
-      tables: { reservations: { data: null, error: null } },
+      tables: { profiles: staffProfile, reservations: { data: null, error: null } },
     });
     const service = createPaymentsService(mock.client);
 
@@ -42,6 +84,7 @@ describe("payments service", () => {
   it("rejects payments for cancelled reservations", async () => {
     const mock = createMockSupabase({
       tables: {
+        profiles: staffProfile,
         reservations: { data: { ...reservation, status: "cancelled" }, error: null },
       },
     });
@@ -55,6 +98,7 @@ describe("payments service", () => {
   it("rejects a second payment record for the same reservation", async () => {
     const mock = createMockSupabase({
       tables: {
+        profiles: staffProfile,
         reservations: { data: reservation, error: null },
         payments: { data: payment, error: null },
       },
@@ -69,6 +113,7 @@ describe("payments service", () => {
   it("uses the reservation amount and currency, never client values", async () => {
     const mock = createMockSupabase({
       tables: {
+        profiles: staffProfile,
         reservations: { data: reservation, error: null },
         payments: [
           { data: null, error: null },
@@ -96,6 +141,7 @@ describe("payments service", () => {
   it("updates payment status and optional fields", async () => {
     const mock = createMockSupabase({
       tables: {
+        profiles: staffProfile,
         payments: { data: { ...payment, status: "paid" }, error: null },
       },
     });

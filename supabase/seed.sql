@@ -12,10 +12,12 @@
 -- Roles
 -- ---------------------------------------------------------------------------
 insert into public.roles (id, slug, name, description) values
-  ('00000000-0000-4000-8000-000000000001', 'guest', 'Guest', 'Hotel guest; self-service reservations'),
+  ('00000000-0000-4000-8000-000000000001', 'guest', 'Guest', 'Legacy customer role; equivalent to user'),
   ('00000000-0000-4000-8000-000000000002', 'receptionist', 'Receptionist', 'Front desk operations'),
   ('00000000-0000-4000-8000-000000000003', 'housekeeping', 'Housekeeping', 'Room cleanliness and readiness'),
-  ('00000000-0000-4000-8000-000000000004', 'admin', 'Administrator', 'Configuration, accounts, and reports')
+  ('00000000-0000-4000-8000-000000000004', 'admin', 'Administrator', 'Hotel operations, catalogue, operational reports, and customer management'),
+  ('00000000-0000-4000-8000-000000000005', 'user', 'User', 'Hotel customer; self-service reservations and payments'),
+  ('00000000-0000-4000-8000-000000000006', 'superadmin', 'Super Administrator', 'Owner and system administrator with full privileges')
 on conflict (slug) do update
 set name = excluded.name,
     description = excluded.description;
@@ -26,6 +28,8 @@ set name = excluded.name,
 insert into public.permissions (code, module, description) values
   ('profile.read', 'users', 'Read own profile'),
   ('profile.update', 'users', 'Update own profile'),
+  ('user.manage', 'users', 'Manage customer user accounts'),
+  ('user.manage_staff', 'users', 'Create and manage staff, admin, and superadmin accounts'),
   ('role.read', 'roles', 'Read roles and permissions'),
   ('role.manage', 'roles', 'Manage roles and permissions'),
   ('room.read', 'rooms', 'Read room types and physical rooms'),
@@ -33,6 +37,7 @@ insert into public.permissions (code, module, description) values
   ('facility.manage', 'facilities', 'Manage hotel and room facilities'),
   ('rate.read', 'pricing', 'Read room rates'),
   ('rate.manage', 'pricing', 'Manage room rates'),
+  ('system.override', 'pricing', 'Override system pricing and perform destructive actions'),
   ('reservation.read', 'reservations', 'Read reservations'),
   ('reservation.create', 'reservations', 'Create reservations'),
   ('reservation.manage', 'reservations', 'Update and confirm reservations'),
@@ -42,10 +47,12 @@ insert into public.permissions (code, module, description) values
   ('checkin.manage', 'check-in-out', 'Process check-in'),
   ('checkout.manage', 'check-in-out', 'Process check-out'),
   ('payment.read', 'payments', 'Read payments'),
+  ('payment.submit', 'payments', 'Submit payment details for own reservation'),
   ('payment.manage', 'payments', 'Record and update payments'),
   ('housekeeping.read', 'housekeeping', 'Read housekeeping tasks'),
   ('housekeeping.update', 'housekeeping', 'Update housekeeping status'),
-  ('report.read', 'reports', 'Read occupancy and revenue reports')
+  ('report.read', 'reports', 'Read operational occupancy reports'),
+  ('report.financial', 'reports', 'Read financial and revenue audit reports')
 on conflict (code) do update
 set module = excluded.module,
     description = excluded.description;
@@ -60,9 +67,15 @@ select r.id, p.id
 from public.roles r
 join public.permissions p on p.code = any (
   case r.slug
+    when 'user' then array[
+      'profile.read', 'profile.update', 'reservation.read', 'reservation.create',
+      'reservation.cancel', 'availability.read', 'payment.read', 'payment.submit',
+      'rate.read', 'room.read'
+    ]
     when 'guest' then array[
       'profile.read', 'profile.update', 'reservation.read', 'reservation.create',
-      'reservation.cancel', 'availability.read', 'payment.read', 'rate.read', 'room.read'
+      'reservation.cancel', 'availability.read', 'payment.read', 'payment.submit',
+      'rate.read', 'room.read'
     ]
     when 'receptionist' then array[
       'profile.read', 'room.read', 'rate.read', 'reservation.read', 'reservation.create',
@@ -73,13 +86,21 @@ join public.permissions p on p.code = any (
     when 'housekeeping' then array[
       'profile.read', 'room.read', 'housekeeping.read', 'housekeeping.update'
     ]
+    when 'admin' then array[
+      'profile.read', 'profile.update', 'user.manage', 'role.read',
+      'room.read', 'room.manage', 'facility.manage', 'rate.read', 'rate.manage',
+      'reservation.read', 'reservation.create', 'reservation.manage', 'reservation.cancel',
+      'availability.read', 'allocation.manage', 'checkin.manage', 'checkout.manage',
+      'payment.read', 'payment.manage', 'housekeeping.read', 'housekeeping.update',
+      'report.read'
+    ]
     else (select array_agg(code) from public.permissions)
   end
 );
 
 -- ---------------------------------------------------------------------------
--- Demo auth users. The trigger creates a guest profile for each row.
--- Staff profiles are promoted explicitly below (never via client metadata).
+-- Demo auth users. The trigger creates a customer profile for each row.
+-- Staff/admin/superadmin profiles are promoted explicitly below (never via client metadata).
 -- ---------------------------------------------------------------------------
 insert into auth.users (
   instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -118,6 +139,16 @@ insert into auth.users (
   ),
   (
     '00000000-0000-0000-0000-000000000000',
+    '11111111-1111-4111-8111-111111111104',
+    'authenticated', 'authenticated', 'user@hotel-sca.test',
+    extensions.crypt('Demo1234!', extensions.gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"full_name":"Nadia Kusuma","phone":"081200000004"}'::jsonb,
+    now(), now(), '', '', '', ''
+  ),
+  (
+    '00000000-0000-0000-0000-000000000000',
     '22222222-2222-4222-8222-222222222201',
     'authenticated', 'authenticated', 'receptionist@hotel-sca.test',
     extensions.crypt('Demo1234!', extensions.gen_salt('bf')),
@@ -145,6 +176,16 @@ insert into auth.users (
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{"full_name":"Dewi Anggraini","phone":"081200000012"}'::jsonb,
     now(), now(), '', '', '', ''
+  ),
+  (
+    '00000000-0000-0000-0000-000000000000',
+    '22222222-2222-4222-8222-222222222204',
+    'authenticated', 'authenticated', 'superadmin@hotel-sca.test',
+    extensions.crypt('Demo1234!', extensions.gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"full_name":"Hendra Wijaya","phone":"081200000013"}'::jsonb,
+    now(), now(), '', '', '', ''
   )
 on conflict (id) do nothing;
 
@@ -162,9 +203,11 @@ where u.id in (
   '11111111-1111-4111-8111-111111111101',
   '11111111-1111-4111-8111-111111111102',
   '11111111-1111-4111-8111-111111111103',
+  '11111111-1111-4111-8111-111111111104',
   '22222222-2222-4222-8222-222222222201',
   '22222222-2222-4222-8222-222222222202',
-  '22222222-2222-4222-8222-222222222203'
+  '22222222-2222-4222-8222-222222222203',
+  '22222222-2222-4222-8222-222222222204'
 )
 on conflict do nothing;
 
@@ -177,9 +220,11 @@ from (
     ('11111111-1111-4111-8111-111111111101'::uuid, 'guest', 'Ayu Lestari', '081200000001'),
     ('11111111-1111-4111-8111-111111111102'::uuid, 'guest', 'Bima Pratama', '081200000002'),
     ('11111111-1111-4111-8111-111111111103'::uuid, 'guest', 'Citra Maharani', '081200000003'),
+    ('11111111-1111-4111-8111-111111111104'::uuid, 'user', 'Nadia Kusuma', '081200000004'),
     ('22222222-2222-4222-8222-222222222201'::uuid, 'receptionist', 'Raka Saputra', '081200000010'),
     ('22222222-2222-4222-8222-222222222202'::uuid, 'housekeeping', 'Sari Wulandari', '081200000011'),
-    ('22222222-2222-4222-8222-222222222203'::uuid, 'admin', 'Dewi Anggraini', '081200000012')
+    ('22222222-2222-4222-8222-222222222203'::uuid, 'admin', 'Dewi Anggraini', '081200000012'),
+    ('22222222-2222-4222-8222-222222222204'::uuid, 'superadmin', 'Hendra Wijaya', '081200000013')
 ) as d(id, role_slug, full_name, phone)
 join public.roles r on r.slug = d.role_slug
 where p.id = d.id;
@@ -295,11 +340,12 @@ on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------------
 -- Sample reservations
--- SEED-001 pending future stay
+-- SEED-001 pending future stay (guest1)
 -- SEED-002 confirmed future stay, room 201 allocated, paid
 -- SEED-003 checked-in current stay, room 202 occupied, paid
 -- SEED-004 completed past stay, room 103 released, paid
 -- SEED-005 cancelled past stay, room 301 released, unpaid
+-- SEED-006 pending future stay (user@hotel-sca.test)
 -- ---------------------------------------------------------------------------
 insert into public.reservations (
   id, reservation_code, guest_id, room_type_id, check_in_date, check_out_date,
@@ -335,6 +381,12 @@ insert into public.reservations (
     '11111111-1111-4111-8111-111111111102', '10000000-0000-4000-8000-000000000003',
     current_date - 5, current_date - 3, 2, 1, 2, 0, 'pending', 1500000.00, 3000000.00,
     '11111111-1111-4111-8111-111111111102'
+  ),
+  (
+    '40000000-0000-4000-8000-000000000006', 'SEED-006',
+    '11111111-1111-4111-8111-111111111104', '10000000-0000-4000-8000-000000000001',
+    current_date + 20, current_date + 22, 2, 1, 1, 0, 'pending', 450000.00, 900000.00,
+    '11111111-1111-4111-8111-111111111104'
   )
 on conflict (id) do nothing;
 
@@ -422,6 +474,10 @@ insert into public.payments (
   (
     '60000000-0000-4000-8000-000000000005', '40000000-0000-4000-8000-000000000005',
     3000000.00, 'IDR', 'unpaid', null, null, null
+  ),
+  (
+    '60000000-0000-4000-8000-000000000006', '40000000-0000-4000-8000-000000000006',
+    900000.00, 'IDR', 'unpaid', null, null, null
   )
 on conflict (id) do nothing;
 

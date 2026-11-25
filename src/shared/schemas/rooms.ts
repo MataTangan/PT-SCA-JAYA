@@ -33,12 +33,18 @@ export const assignRoleSchema = z.object({
   role: z.enum(ROLE_SLUGS),
 });
 
+export const setProfileActiveSchema = z.object({
+  profileId: uuidSchema,
+  isActive: z.boolean(),
+});
+
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type ListProfilesInput = WithDefaults<
   z.infer<typeof listProfilesSchema>,
   "page" | "pageSize"
 >;
 export type AssignRoleInput = z.infer<typeof assignRoleSchema>;
+export type SetProfileActiveInput = z.infer<typeof setProfileActiveSchema>;
 
 // ---------------------------------------------------------------------------
 // Rooms / room types / facilities

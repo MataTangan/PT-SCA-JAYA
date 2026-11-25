@@ -2,9 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { getDefaultPortalPath, setAuthSession } from "@/lib/rbac";
 
 export default function RegisterPage() {
+  const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -26,7 +29,13 @@ export default function RegisterPage() {
       return;
     }
 
-    setMessage("Registration will be available once the authentication system is connected.");
+    // Self-registration always assigns the standard customer `user` role.
+    setAuthSession({
+      email: email.trim().toLowerCase(),
+      name: fullName.trim() || "Customer",
+      role: "user",
+    });
+    router.push(getDefaultPortalPath("user"));
   }
 
   return (

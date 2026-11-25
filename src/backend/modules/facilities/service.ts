@@ -8,6 +8,7 @@ import {
   type UpdateFacilityInput,
 } from "../../../shared/schemas";
 import { uuidSchema } from "../../../shared/schemas/common";
+import { requireAdmin } from "../../shared/utils/auth";
 import { parseInput } from "../../shared/validators";
 import { createFacilitiesRepository } from "./repository";
 
@@ -24,11 +25,16 @@ export function createFacilitiesService(client: SupabaseClient<Database>) {
     },
 
     async createFacility(input: CreateFacilityInput): Promise<Facility> {
-      return repository.create(parseInput(createFacilitySchema, input));
+      const parsed = parseInput(createFacilitySchema, input);
+      await requireAdmin(client, "Administrator privileges are required to create facilities");
+      return repository.create(parsed);
     },
 
     async updateFacility(id: string, input: UpdateFacilityInput): Promise<Facility> {
-      return repository.update(parseInput(uuidSchema, id), parseInput(updateFacilitySchema, input));
+      const facilityId = parseInput(uuidSchema, id);
+      const parsed = parseInput(updateFacilitySchema, input);
+      await requireAdmin(client, "Administrator privileges are required to update facilities");
+      return repository.update(facilityId, parsed);
     },
   };
 }

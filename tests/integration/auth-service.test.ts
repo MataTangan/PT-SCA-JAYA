@@ -15,6 +15,20 @@ const guestRole = {
   updated_at: "2026-01-01T00:00:00.000Z",
 };
 
+const adminRole = {
+  ...guestRole,
+  id: "00000000-0000-4000-8000-000000000004",
+  slug: "admin",
+  name: "Admin",
+};
+
+const superAdminRole = {
+  ...guestRole,
+  id: "00000000-0000-4000-8000-000000000006",
+  slug: "superadmin",
+  name: "Super Administrator",
+};
+
 const profile = {
   id: userId,
   email: "guest1@hotel-sca.test",
@@ -100,6 +114,40 @@ describe("auth service", () => {
 
     expect(user).toMatchObject({ id: userId, role: "guest" });
     expect(user?.permissions).toEqual(["profile.read", "reservation.read"]);
+  });
+
+  it("grants only role_permissions to admin and all permissions to superadmin", async () => {
+    const adminMock = createMockSupabase({
+      auth: { user: { id: userId, email: "admin@hotel-sca.test" } },
+      tables: {
+        profiles: { data: { ...profile, role_id: adminRole.id, role: adminRole }, error: null },
+        role_permissions: {
+          data: [{ permissions: { code: "report.read" } }],
+          error: null,
+        },
+      },
+    });
+    const adminUser = await createAuthService(adminMock.client).getCurrentUser();
+    expect(adminUser?.role).toBe("admin");
+    expect(adminUser?.permissions).toEqual(["report.read"]);
+    expect(adminMock.tableCalls("permissions")).toHaveLength(0);
+
+    const superMock = createMockSupabase({
+      auth: { user: { id: userId, email: "superadmin@hotel-sca.test" } },
+      tables: {
+        profiles: {
+          data: { ...profile, role_id: superAdminRole.id, role: superAdminRole },
+          error: null,
+        },
+        permissions: {
+          data: [{ code: "report.financial" }, { code: "role.manage" }],
+          error: null,
+        },
+      },
+    });
+    const superUser = await createAuthService(superMock.client).getCurrentUser();
+    expect(superUser?.role).toBe("superadmin");
+    expect(superUser?.permissions).toEqual(["report.financial", "role.manage"]);
   });
 
   it("returns null from getCurrentUser when there is no session", async () => {

@@ -8,6 +8,7 @@ import {
   type UpdateRoomTypeInput,
 } from "../../../shared/schemas";
 import { uuidSchema } from "../../../shared/schemas/common";
+import { requireAdmin } from "../../shared/utils/auth";
 import { parseInput } from "../../shared/validators";
 import { createRoomTypesRepository } from "./repository";
 
@@ -25,6 +26,7 @@ export function createRoomTypesService(client: SupabaseClient<Database>) {
 
     async createRoomType(input: CreateRoomTypeInput): Promise<RoomTypeWithFacilities> {
       const parsed = parseInput(createRoomTypeSchema, input);
+      await requireAdmin(client, "Administrator privileges are required to create room types");
       const created = await repository.create(parsed);
       if (parsed.facilityIds && parsed.facilityIds.length > 0) {
         await repository.replaceFacilities(created.id, parsed.facilityIds);
@@ -36,6 +38,7 @@ export function createRoomTypesService(client: SupabaseClient<Database>) {
     async updateRoomType(id: string, input: UpdateRoomTypeInput): Promise<RoomTypeWithFacilities> {
       const roomTypeId = parseInput(uuidSchema, id);
       const parsed = parseInput(updateRoomTypeSchema, input);
+      await requireAdmin(client, "Administrator privileges are required to update room types");
       await repository.update(roomTypeId, parsed);
       if (parsed.facilityIds !== undefined) {
         await repository.replaceFacilities(roomTypeId, parsed.facilityIds);

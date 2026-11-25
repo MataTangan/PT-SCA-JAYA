@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHousekeepingService } from "../../src/backend/modules/housekeeping/service";
+import { AuthorizationError } from "../../src/backend/shared/errors";
 import { createMockSupabase } from "../helpers/mock-supabase";
 
 const roomId = "20000000-0000-4000-8000-000000000101";
@@ -24,10 +25,13 @@ const task = {
 };
 
 describe("housekeeping service", () => {
-  it("derives created_by from the authenticated user", async () => {
+  it("derives created_by from the authenticated staff user", async () => {
     const mock = createMockSupabase({
       auth: { user: { id: userId } },
-      tables: { housekeeping_tasks: { data: task, error: null } },
+      tables: {
+        profiles: { data: { is_active: true, role: { slug: "receptionist" } }, error: null },
+        housekeeping_tasks: { data: task, error: null },
+      },
     });
     const service = createHousekeepingService(mock.client);
 
@@ -57,9 +61,39 @@ describe("housekeeping service", () => {
     });
   });
 
+  it("rejects customers from reading or updating housekeeping tasks", async () => {
+    const mock = createMockSupabase({
+      auth: { user: { id: userId } },
+      tables: { profiles: { data: { is_active: true, role: { slug: "user" } }, error: null } },
+    });
+    const service = createHousekeepingService(mock.client);
+
+    await expect(service.getHousekeepingTasks()).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(
+      service.updateHousekeepingTask(taskId, { status: "cleaning" }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  });
+
+  it("prevents housekeeping role from creating new housekeeping tasks", async () => {
+    const mock = createMockSupabase({
+      auth: { user: { id: userId } },
+      tables: {
+        profiles: { data: { is_active: true, role: { slug: "housekeeping" } }, error: null },
+      },
+    });
+    const service = createHousekeepingService(mock.client);
+
+    await expect(service.createHousekeepingTask({ roomId })).rejects.toBeInstanceOf(
+      AuthorizationError,
+    );
+  });
+
   it("sends only changed fields on update", async () => {
     const mock = createMockSupabase({
-      tables: { housekeeping_tasks: { data: { ...task, status: "cleaning" }, error: null } },
+      tables: {
+        profiles: { data: { is_active: true, role: { slug: "housekeeping" } }, error: null },
+        housekeeping_tasks: { data: { ...task, status: "cleaning" }, error: null },
+      },
     });
     const service = createHousekeepingService(mock.client);
 

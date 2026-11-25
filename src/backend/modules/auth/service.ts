@@ -48,7 +48,7 @@ export function createAuthService(client: SupabaseClient<Database>) {
 
     const role = asRoleSlug(profile.role.slug);
     const permissions =
-      role === "admin"
+      role === "superadmin"
         ? await repository.getAllPermissionCodes()
         : await repository.getPermissions(profile.role_id);
 
@@ -62,7 +62,7 @@ export function createAuthService(client: SupabaseClient<Database>) {
   }
 
   return {
-    /** Register a guest. Staff accounts are created by admins, never via signup. */
+    /** Register a customer (`user`). Staff accounts are created by superadmins, never via signup. */
     async signUp(input: SignUpInput): Promise<AuthResult> {
       const parsed = parseInput(signUpSchema, input);
       const { data, error } = await client.auth.signUp({

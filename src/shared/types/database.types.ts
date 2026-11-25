@@ -514,6 +514,14 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      is_superadmin: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
+      is_customer: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
       get_applicable_rate: {
         Args: { p_room_type_id: string; p_date: string };
         Returns: number | null;
@@ -562,6 +570,14 @@ export interface Database {
       check_out_reservation: {
         Args: { p_reservation_id: string };
         Returns: Database["public"]["Tables"]["reservations"]["Row"];
+      };
+      submit_own_payment: {
+        Args: {
+          p_reservation_id: string;
+          p_method: PaymentMethod;
+          p_notes?: string | null;
+        };
+        Returns: Database["public"]["Tables"]["payments"]["Row"];
       };
       report_occupancy: {
         Args: { p_from: string; p_to: string };

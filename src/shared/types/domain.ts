@@ -1,3 +1,4 @@
+import type { RoleSlug } from "../constants/roles";
 import type { Tables } from "./database.types";
 
 export type Role = Tables<"roles">;
@@ -14,7 +15,7 @@ export type StayRecord = Tables<"stay_records">;
 export type HousekeepingTask = Tables<"housekeeping_tasks">;
 
 /** Role slug values seeded by the database. */
-export type RoleSlug = "guest" | "receptionist" | "housekeeping" | "admin";
+export type { RoleSlug };
 
 /** Authenticated session identity returned by the auth service. */
 export interface SessionUser {

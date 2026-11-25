@@ -4,13 +4,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
-
-const roleRoutes = {
-  admin: "/dashboard/admin",
-  receptionist: "/dashboard/receptionist",
-  housekeeping: "/dashboard/housekeeping",
-  guest: "/dashboard/guest",
-} as const;
+import {
+  SEEDED_PASSWORD,
+  SEEDED_ROLE_ACCOUNTS,
+  findSeededAccountByEmail,
+  getDefaultPortalPath,
+  setAuthSession,
+  type RoleSlug,
+  type SeededRoleAccount,
+} from "@/lib/rbac";
 
 function LoginContent() {
   const router = useRouter();
@@ -25,39 +27,70 @@ function LoginContent() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [selectedRole, setSelectedRole] = useState<keyof typeof roleRoutes | "">("");
+  const [selectedRole, setSelectedRole] = useState<RoleSlug | "">("");
   const [message, setMessage] = useState("");
+  const [isGuideOpen, setIsGuideOpen] = useState(true);
+  const [copiedRole, setCopiedRole] = useState<RoleSlug | null>(null);
 
-  const demoAccounts = {
-    admin: "admin@scajaya.com",
-    receptionist: "receptionist@scajaya.com",
-    housekeeping: "housekeeping@scajaya.com",
-  };
-
-  const handleFastLogin = (role: keyof typeof demoAccounts) => {
-    setEmail(demoAccounts[role]);
-    setPassword("demo-password");
-    setSelectedRole(role);
+  const handlePrefillRole = (item: SeededRoleAccount) => {
+    setEmail(item.email);
+    setPassword(SEEDED_PASSWORD);
+    setSelectedRole(item.role);
     setMessage("");
   };
 
-  const handleGuestLogin = () => {
-    setEmail("guest@scajaya.com");
-    setPassword("demo-password");
-    setSelectedRole("guest");
-    setMessage("");
+  const handleCopyEmail = async (item: SeededRoleAccount) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(item.email);
+        setCopiedRole(item.role);
+        window.setTimeout(() => {
+          setCopiedRole((current) => (current === item.role ? null : current));
+        }, 2000);
+      }
+    } catch {
+      setCopiedRole(null);
+    }
   };
 
   const handleLogin = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-    if (selectedRole) {
-      router.push(roleRoutes[selectedRole]);
+    const matchedAccount = findSeededAccountByEmail(email);
+    const activeRole = selectedRole || matchedAccount?.role;
+
+    if (activeRole && matchedAccount && password === SEEDED_PASSWORD) {
+      setAuthSession({
+        email: matchedAccount.email,
+        name: matchedAccount.name,
+        role: activeRole,
+      });
+
+      const targetPath = getDefaultPortalPath(activeRole);
+      if (hasBookingDetails && (activeRole === "user" || activeRole === "guest")) {
+        const bookingQuery = new URLSearchParams({
+          room,
+          checkIn,
+          checkOut,
+          guests,
+        }).toString();
+        router.push(`/dashboard/guest/booking?${bookingQuery}`);
+        return;
+      }
+
+      router.push(targetPath);
+      return;
+    }
+
+    if (matchedAccount && password !== SEEDED_PASSWORD) {
+      setMessage(
+        `Invalid password for ${matchedAccount.email}. Demo seed password is ${SEEDED_PASSWORD}.`,
+      );
       return;
     }
 
     setMessage(
-      "Authentication backend is not yet connected. Select a demo role below to preview a dashboard.",
+      "Select a role in the guide below or enter a seeded account email with the demo password to preview its portal.",
     );
   };
 
@@ -70,7 +103,10 @@ function LoginContent() {
       >
         <div className="absolute inset-0 bg-[#192B35]/75" />
 
-        <Link href="/" className="relative z-10 flex items-center gap-3">
+        <Link
+          href="/"
+          className="relative z-10 flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#C6A46A]"
+        >
           <Image
             src="/logo.png"
             alt="Logo SCA JAYA"
@@ -107,9 +143,12 @@ function LoginContent() {
 
       {/* RIGHT SIDE */}
       <section className="flex min-h-screen items-center justify-center px-5 py-10 sm:px-8 sm:py-12 md:px-12">
-        <div className="w-full max-w-md">
+        <div className="w-full max-w-md min-w-0">
           {/* MOBILE BRAND */}
-          <Link href="/" className="mb-8 flex items-center gap-3 md:hidden">
+          <Link
+            href="/"
+            className="mb-8 flex items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#192B35] md:hidden"
+          >
             <Image
               src="/logo.png"
               alt="Logo SCA JAYA"
@@ -119,18 +158,18 @@ function LoginContent() {
             />
             <div>
               <p className="font-serif text-2xl font-semibold text-[#192B35]">SCA JAYA</p>
-              <p className="text-[9px] tracking-[0.26em] text-[#9A7B48]">HOTEL MANAGEMENT</p>
+              <p className="text-[9px] tracking-[0.26em] text-[#785E33]">HOTEL MANAGEMENT</p>
             </div>
           </Link>
 
           {/* HEADER */}
           <div className="mb-8 sm:mb-9">
-            <p className="mb-3 text-[10px] font-semibold tracking-[0.24em] text-[#9A7B48]">
+            <p className="mb-3 text-[10px] font-semibold tracking-[0.24em] text-[#785E33]">
               YOUR JOURNEY STARTS HERE
             </p>
 
             <h2 className="font-serif text-4xl font-semibold text-[#192B35] sm:text-5xl">
-              Welcome <span className="italic text-[#9A7B48]">Back.</span>
+              Welcome <span className="italic text-[#785E33]">Back.</span>
             </h2>
 
             <p className="mt-3 text-xs leading-6 text-gray-600 sm:mt-4 sm:text-sm sm:leading-7">
@@ -140,7 +179,7 @@ function LoginContent() {
             {/* BOOKING SUMMARY */}
             {hasBookingDetails && (
               <div className="mt-6 rounded-[16px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 shadow-sm sm:p-5">
-                <p className="text-[10px] font-semibold tracking-[0.2em] text-[#9A7B48]">
+                <p className="text-[10px] font-semibold tracking-[0.2em] text-[#785E33]">
                   YOUR SELECTED STAY
                 </p>
 
@@ -150,21 +189,21 @@ function LoginContent() {
 
                 <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4 border-t border-[#E2D8C8] pt-4 sm:gap-4">
                   <div>
-                    <p className="text-[9px] font-semibold tracking-[0.14em] text-[#9A7B48]">
+                    <p className="text-[9px] font-semibold tracking-[0.14em] text-[#785E33]">
                       CHECK IN
                     </p>
                     <p className="mt-1 text-xs font-medium text-[#192B35]">{checkIn}</p>
                   </div>
 
                   <div>
-                    <p className="text-[9px] font-semibold tracking-[0.14em] text-[#9A7B48]">
+                    <p className="text-[9px] font-semibold tracking-[0.14em] text-[#785E33]">
                       CHECK OUT
                     </p>
                     <p className="mt-1 text-xs font-medium text-[#192B35]">{checkOut}</p>
                   </div>
 
                   <div>
-                    <p className="text-[9px] font-semibold tracking-[0.14em] text-[#9A7B48]">
+                    <p className="text-[9px] font-semibold tracking-[0.14em] text-[#785E33]">
                       GUESTS
                     </p>
                     <p className="mt-1 text-xs font-medium text-[#192B35]">
@@ -191,13 +230,15 @@ function LoginContent() {
                 type="email"
                 value={email}
                 onChange={(e) => {
-                  setEmail(e.target.value);
-                  setSelectedRole("");
+                  const nextEmail = e.target.value;
+                  setEmail(nextEmail);
+                  const matched = findSeededAccountByEmail(nextEmail);
+                  setSelectedRole(matched ? matched.role : "");
                   setMessage("");
                 }}
                 placeholder="Enter your email address"
                 required
-                className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-4 text-xs text-[#192B35] outline-none transition placeholder:text-gray-400 focus:border-[#C6A46A] sm:h-12 sm:text-sm"
+                className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-4 text-xs text-[#192B35] outline-none transition placeholder:text-gray-500 focus:border-[#C6A46A] focus-visible:ring-2 focus-visible:ring-[#192B35]/20 sm:h-12 sm:text-sm"
               />
             </div>
 
@@ -219,14 +260,14 @@ function LoginContent() {
                 }}
                 placeholder="Enter your password"
                 required
-                className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-4 text-xs text-[#192B35] outline-none transition placeholder:text-gray-400 focus:border-[#C6A46A] sm:h-12 sm:text-sm"
+                className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-4 text-xs text-[#192B35] outline-none transition placeholder:text-gray-500 focus:border-[#C6A46A] focus-visible:ring-2 focus-visible:ring-[#192B35]/20 sm:h-12 sm:text-sm"
               />
             </div>
 
             <div className="flex justify-end">
               <Link
                 href="/forgot-password"
-                className="text-xs font-medium text-[#9A7B48] transition hover:text-[#192B35]"
+                className="rounded px-1 py-1 text-xs font-medium text-[#785E33] transition hover:text-[#192B35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35]"
               >
                 Forgot password?
               </Link>
@@ -234,7 +275,7 @@ function LoginContent() {
 
             <button
               type="submit"
-              className="h-11 w-full rounded-xl bg-[#192B35] text-xs font-semibold tracking-[0.18em] text-[#C6A46A] transition hover:bg-[#C6A46A] hover:text-[#192B35] sm:h-12"
+              className="h-11 w-full rounded-xl bg-[#192B35] text-xs font-semibold tracking-[0.18em] text-[#C6A46A] transition hover:bg-[#C6A46A] hover:text-[#192B35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35] sm:h-12"
             >
               SIGN IN
             </button>
@@ -249,83 +290,120 @@ function LoginContent() {
             )}
           </form>
 
-          {/* FAST LOGIN */}
-          <div className="mt-8">
-            <div className="flex items-center justify-center gap-3">
-              <span className="h-px flex-1 bg-[#E2D8C8]" />
-              <span className="whitespace-nowrap text-center text-[10px] font-semibold tracking-[0.16em] text-[#9A7B48]">
-                QUICK LOGIN FOR DEMO
-              </span>
-              <span className="h-px flex-1 bg-[#E2D8C8]" />
+          {/* ROLE LOGIN GUIDE */}
+          <section
+            aria-labelledby="role-login-guide-heading"
+            className="mt-8 rounded-[16px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 sm:p-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p
+                  id="role-login-guide-heading"
+                  className="text-[10px] font-semibold tracking-[0.16em] text-[#785E33]"
+                >
+                  ROLE LOGIN GUIDE
+                </p>
+                <p className="mt-1 text-xs leading-5 text-gray-600">
+                  All roles sign in at <code className="font-mono text-[#192B35]">/login</code> and
+                  redirect to their assigned portal.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsGuideOpen((prev) => !prev)}
+                aria-expanded={isGuideOpen}
+                aria-controls="role-login-guide-list"
+                className="min-h-[44px] shrink-0 rounded-lg border border-[#E2D8C8] bg-[#F5F0E8] px-3 text-xs font-semibold text-[#192B35] transition hover:border-[#C6A46A] hover:bg-[#EFE9DE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35]"
+              >
+                {isGuideOpen ? "Hide" : "Show"}
+              </button>
             </div>
 
-            <p className="mt-3 text-center text-xs text-gray-600">
-              Select a role to prefill demo credentials and preview its portal
-            </p>
-
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleFastLogin("admin")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition ${
-                  selectedRole === "admin"
-                    ? "border-[#C6A46A] bg-[#EFE9DE]"
-                    : "border-[#E2D8C8] bg-[#FFFDFA] hover:border-[#C6A46A] hover:bg-[#F5F0E8]"
-                }`}
+            {isGuideOpen && (
+              <div
+                id="role-login-guide-list"
+                className="mt-4 space-y-2.5 border-t border-[#E2D8C8] pt-4"
               >
-                <p className="text-[11px] font-semibold tracking-[0.1em] text-[#192B35]">ADMIN</p>
-                <p className="mt-1 text-[11px] text-gray-500">Dashboard</p>
-              </button>
+                {SEEDED_ROLE_ACCOUNTS.map((item) => {
+                  const isSelected = selectedRole === item.role;
+                  const isCopied = copiedRole === item.role;
 
-              <button
-                type="button"
-                onClick={() => handleFastLogin("receptionist")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition ${
-                  selectedRole === "receptionist"
-                    ? "border-[#C6A46A] bg-[#EFE9DE]"
-                    : "border-[#E2D8C8] bg-[#FFFDFA] hover:border-[#C6A46A] hover:bg-[#F5F0E8]"
-                }`}
-              >
-                <p className="text-[11px] font-semibold tracking-[0.08em] text-[#192B35]">
-                  RECEPTION
+                  return (
+                    <div
+                      key={item.role}
+                      className={`rounded-xl border p-3 transition ${
+                        isSelected
+                          ? "border-[#C6A46A] bg-[#EFE9DE]"
+                          : "border-[#E2D8C8] bg-[#F5F0E8]/60"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-xs font-semibold text-[#192B35]">{item.label}</span>
+                          <span className="text-[11px] text-gray-600">({item.accountName})</span>
+                        </div>
+                        <span className="font-mono text-[11px] font-medium text-[#785E33]">
+                          {item.portalPath}
+                        </span>
+                      </div>
+
+                      <p className="mt-1.5 break-all font-mono text-xs text-[#192B35]">
+                        {item.email} <span className="text-gray-500">/</span> {SEEDED_PASSWORD}
+                      </p>
+
+                      <p className="mt-1 text-[11px] leading-4 text-gray-600">{item.accessNote}</p>
+
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handlePrefillRole(item)}
+                          className={`min-h-[44px] flex-1 rounded-lg border px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35] ${
+                            isSelected
+                              ? "border-[#192B35] bg-[#192B35] text-[#C6A46A]"
+                              : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:border-[#C6A46A] hover:bg-[#EFE9DE]"
+                          }`}
+                        >
+                          {isSelected ? "Selected in form" : "Fill credentials"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopyEmail(item)}
+                          aria-label={`Copy email for ${item.label}`}
+                          className="min-h-[44px] shrink-0 rounded-lg border border-[#E2D8C8] bg-[#FFFDFA] px-3 text-xs font-medium text-[#192B35] transition hover:border-[#C6A46A] hover:bg-[#EFE9DE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35]"
+                        >
+                          {isCopied ? "Copied" : "Copy email"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <p className="pt-1 text-[11px] leading-5 text-gray-600">
+                  Demo seed password for all accounts:{" "}
+                  <code className="font-mono font-semibold text-[#192B35]">{SEEDED_PASSWORD}</code>.
+                  Staff &amp; admin roles are assigned by Super Admin; new signups default to the{" "}
+                  <code className="font-mono text-[#192B35]">user</code> role via{" "}
+                  <Link
+                    href="/register"
+                    className="font-semibold text-[#785E33] underline underline-offset-2 hover:text-[#192B35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35]"
+                  >
+                    /register
+                  </Link>
+                  .
                 </p>
-                <p className="mt-1 text-[11px] text-gray-500">Front Desk</p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleFastLogin("housekeeping")}
-                className={`flex flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition ${
-                  selectedRole === "housekeeping"
-                    ? "border-[#C6A46A] bg-[#EFE9DE]"
-                    : "border-[#E2D8C8] bg-[#FFFDFA] hover:border-[#C6A46A] hover:bg-[#F5F0E8]"
-                }`}
-              >
-                <p className="text-[11px] font-semibold tracking-[0.05em] text-[#192B35]">
-                  HOUSEKEEPING
-                </p>
-                <p className="mt-1 text-[11px] text-gray-500">Room Ops</p>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleGuestLogin}
-                className={`flex flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition ${
-                  selectedRole === "guest"
-                    ? "border-[#C6A46A] bg-[#EFE9DE]"
-                    : "border-[#E2D8C8] bg-[#FFFDFA] hover:border-[#C6A46A] hover:bg-[#F5F0E8]"
-                }`}
-              >
-                <p className="text-[11px] font-semibold tracking-[0.1em] text-[#192B35]">GUEST</p>
-                <p className="mt-1 text-[11px] text-gray-500">Guest Portal</p>
-              </button>
-            </div>
-          </div>
+              </div>
+            )}
+          </section>
 
           {/* REGISTER */}
           <p className="mt-7 text-center text-xs text-gray-600 sm:mt-8 sm:text-sm">
             Don&apos;t have an account?{" "}
-            <Link href="/register" className="font-semibold text-[#9A7B48] hover:text-[#192B35]">
+            <Link
+              href="/register"
+              className="font-semibold text-[#785E33] hover:text-[#192B35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35]"
+            >
               Create Account
             </Link>
           </p>
@@ -333,7 +411,7 @@ function LoginContent() {
           {/* FOOTER */}
           <div className="mt-9 flex items-center justify-center gap-3 sm:mt-11">
             <span className="h-px w-7 bg-[#E2D8C8] sm:w-10" />
-            <span className="text-[9px] tracking-[0.18em] text-gray-500">SCA JAYA HOSPITALITY</span>
+            <span className="text-[9px] tracking-[0.18em] text-gray-600">SCA JAYA HOSPITALITY</span>
             <span className="h-px w-7 bg-[#E2D8C8] sm:w-10" />
           </div>
         </div>

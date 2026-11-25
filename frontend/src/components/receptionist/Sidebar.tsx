@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { isAdminRole, useAuthSession } from "@/lib/rbac";
 
 const menus = [
   { label: "Dashboard", href: "/dashboard/receptionist" },
@@ -14,6 +15,8 @@ const menus = [
 export default function Sidebar() {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
+  const { session } = useAuthSession();
+  const canReturnAdmin = isAdminRole(session?.role);
 
   const menuContent = (
     <>
@@ -55,6 +58,18 @@ export default function Sidebar() {
             );
           })}
         </nav>
+
+        {canReturnAdmin && (
+          <div className="mt-6 border-t border-white/10 pt-4">
+            <Link
+              href="/dashboard/admin"
+              onClick={() => setIsOpen(false)}
+              className="flex items-center rounded-xl border-l-4 border-transparent px-2 py-2.5 text-[12.5px] text-[#C6A46A] transition-all hover:bg-white/10"
+            >
+              ← Kembali ke Admin
+            </Link>
+          </div>
+        )}
       </div>
     </>
   );

@@ -41,6 +41,16 @@ export function createUsersRepository(client: SupabaseClient<Database>) {
       return unwrapRequired(result, "Profile not found") as unknown as ProfileWithRole;
     },
 
+    async setActive(id: string, isActive: boolean): Promise<ProfileWithRole> {
+      const result = await client
+        .from("profiles")
+        .update({ is_active: isActive })
+        .eq("id", id)
+        .select(PROFILE_WITH_ROLE_SELECT)
+        .single();
+      return unwrapRequired(result, "Profile not found") as unknown as ProfileWithRole;
+    },
+
     async list(input: ListProfilesInput): Promise<Paginated<ProfileWithRole>> {
       const { page, pageSize, from, to } = normalizePagination(input.page, input.pageSize);
 

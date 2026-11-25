@@ -133,8 +133,15 @@ export const updatePaymentStatusSchema = z.object({
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 
+export const submitOwnPaymentSchema = z.object({
+  reservationId: uuidSchema,
+  method: paymentMethodSchema,
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
 export type CreatePaymentRecordInput = z.infer<typeof createPaymentRecordSchema>;
 export type UpdatePaymentStatusInput = z.infer<typeof updatePaymentStatusSchema>;
+export type SubmitOwnPaymentInput = z.infer<typeof submitOwnPaymentSchema>;
 
 // ---------------------------------------------------------------------------
 // Housekeeping

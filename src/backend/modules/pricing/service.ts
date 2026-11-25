@@ -9,6 +9,7 @@ import {
   type ListRoomRatesInput,
 } from "../../../shared/schemas/rooms";
 import { mapSupabaseError } from "../../shared/errors";
+import { requireAdmin } from "../../shared/utils/auth";
 import { parseInput } from "../../shared/validators";
 import { createPricingRepository } from "./repository";
 
@@ -30,7 +31,9 @@ export function createPricingService(client: SupabaseClient<Database>) {
     },
 
     async createRoomRate(input: CreateRoomRateInput): Promise<RoomRate> {
-      return repository.create(parseInput(createRoomRateSchema, input));
+      const parsed = parseInput(createRoomRateSchema, input);
+      await requireAdmin(client, "Administrator privileges are required to manage room rates");
+      return repository.create(parsed);
     },
   };
 }

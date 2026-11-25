@@ -2,35 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../../../shared/types/database.types";
 import type { OccupancyReport, RevenueReport } from "../../../shared/types/domain";
 import { reportRangeSchema, type ReportRangeInput } from "../../../shared/schemas";
-import { AuthorizationError, mapSupabaseError } from "../../shared/errors";
-import { requireUserId } from "../../shared/utils/auth";
+import { mapSupabaseError } from "../../shared/errors";
+import { requireAdmin, requireStaff, requireSuperAdmin } from "../../shared/utils/auth";
 import { parseInput } from "../../shared/validators";
 import type { TodaySummary } from "./types";
 
 function asRange(input: ReportRangeInput): { p_from: string; p_to: string } {
   return { p_from: input.from, p_to: input.to };
-}
-
-interface RoleJoin {
-  role: { slug: string } | Array<{ slug: string }> | null;
-}
-
-/** The dashboard is an operational surface, not a guest endpoint. */
-async function requireOperationalRole(client: SupabaseClient<Database>): Promise<void> {
-  const userId = await requireUserId(client);
-  const result = await client
-    .from("profiles")
-    .select("role:roles!profiles_role_id_fkey(slug)")
-    .eq("id", userId)
-    .maybeSingle();
-  if (result.error) {
-    throw mapSupabaseError(result.error);
-  }
-  const row = result.data as unknown as RoleJoin | null;
-  const role = Array.isArray(row?.role) ? row?.role[0] : row?.role;
-  if (role?.slug !== "receptionist" && role?.slug !== "admin") {
-    throw new AuthorizationError("Only receptionist or admin can read the dashboard summary");
-  }
 }
 
 export function createReportsRepository(client: SupabaseClient<Database>) {
@@ -61,6 +39,7 @@ export function createReportsService(client: SupabaseClient<Database>): ReportSe
   return {
     async getOccupancyReport(input) {
       const parsed = parseInput(reportRangeSchema, input);
+      await requireAdmin(client, "Only admin or superadmin can read occupancy reports");
       try {
         return await repository.occupancy(parsed);
       } catch (error) {
@@ -70,6 +49,10 @@ export function createReportsService(client: SupabaseClient<Database>): ReportSe
 
     async getRevenueReport(input) {
       const parsed = parseInput(reportRangeSchema, input);
+      await requireSuperAdmin(
+        client,
+        "Only super administrators can read financial revenue reports",
+      );
       try {
         return await repository.revenue(parsed);
       } catch (error) {
@@ -77,9 +60,9 @@ export function createReportsService(client: SupabaseClient<Database>): ReportSe
       }
     },
 
-    /** Operational counters for the receptionist/admin dashboard. */
+    /** Operational counters for the receptionist/admin/superadmin dashboard. */
     async getTodaySummary() {
-      await requireOperationalRole(client);
+      await requireStaff(client, "Only receptionist or admin can read the dashboard summary");
       const today = new Date().toISOString().slice(0, 10);
 
       const roomsResult = await client

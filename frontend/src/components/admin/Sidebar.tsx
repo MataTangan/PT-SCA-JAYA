@@ -4,17 +4,29 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-
-const menus = [
-  { label: "Dashboard", href: "/dashboard/admin" },
-  { label: "Manajemen Kamar", href: "/dashboard/admin/rooms" },
-  { label: "Pengguna", href: "/dashboard/admin/users" },
-  { label: "Laporan", href: "/dashboard/admin/reports" },
-];
+import { isSuperAdminRole, useAuthSession } from "@/lib/rbac";
 
 export default function AdminSidebar() {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
+  const { session } = useAuthSession();
+  const superAdmin = isSuperAdminRole(session?.role);
+
+  const primaryMenus = [
+    { label: "Dashboard", href: "/dashboard/admin" },
+    { label: "Manajemen Kamar", href: "/dashboard/admin/rooms" },
+    { label: superAdmin ? "Pengguna & Role" : "Pengguna (Tamu)", href: "/dashboard/admin/users" },
+    {
+      label: superAdmin ? "Laporan & Keuangan" : "Laporan Okupansi",
+      href: "/dashboard/admin/reports",
+    },
+  ];
+
+  const portalLinks = [
+    { label: "Front Desk", href: "/dashboard/receptionist" },
+    { label: "Housekeeping", href: "/dashboard/housekeeping" },
+    ...(superAdmin ? [{ label: "Portal Tamu", href: "/dashboard/guest" }] : []),
+  ];
 
   const menuContent = (
     <>
@@ -30,10 +42,12 @@ export default function AdminSidebar() {
       </div>
 
       <div>
-        <p className="mb-4 text-[12px] uppercase tracking-widest text-[#C6A46A]">Panel Admin</p>
+        <p className="mb-4 text-[12px] uppercase tracking-widest text-[#C6A46A]">
+          {superAdmin ? "Panel Super Admin" : "Panel Admin"}
+        </p>
 
         <nav className="space-y-2">
-          {menus.map((menu) => {
+          {primaryMenus.map((menu) => {
             const active = pathname === menu.href;
 
             return (
@@ -51,6 +65,23 @@ export default function AdminSidebar() {
               </Link>
             );
           })}
+        </nav>
+
+        <p className="mb-3 mt-6 text-[10px] uppercase tracking-widest text-white/50">
+          Operasional Lainnya
+        </p>
+
+        <nav className="space-y-1.5">
+          {portalLinks.map((menu) => (
+            <Link
+              key={menu.href}
+              href={menu.href}
+              onClick={() => setIsOpen(false)}
+              className="flex items-center rounded-xl border-l-4 border-transparent px-2 py-2.5 text-[12.5px] text-white/75 transition-all hover:border-[#C6A46A]/60 hover:bg-white/10 hover:text-[#C6A46A]"
+            >
+              {menu.label}
+            </Link>
+          ))}
         </nav>
       </div>
     </>

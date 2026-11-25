@@ -8,6 +8,8 @@ const enabled = Boolean(url && anonKey);
 
 const GUEST_ONE = "11111111-1111-4111-8111-111111111101";
 const GUEST_TWO = "11111111-1111-4111-8111-111111111102";
+const USER_FOUR = "11111111-1111-4111-8111-111111111104";
+const USER_FOUR_RESERVATION = "40000000-0000-4000-8000-000000000006";
 const SEED_PASSWORD = "Demo1234!";
 
 function makeClient(): SupabaseClient<Database> {
@@ -73,6 +75,23 @@ describe.skipIf(!enabled)("live database RLS against the seeded demo project", (
     expect(new Set(data?.map((row) => row.guest_id))).toEqual(new Set([GUEST_ONE]));
   });
 
+  it("limits a standard user to their own reservations and allows submit_own_payment", async () => {
+    const user = await signIn("user@hotel-sca.test");
+    const { data, error } = await user.from("reservations").select("guest_id");
+
+    expect(error).toBeNull();
+    expect(data?.length).toBeGreaterThan(0);
+    expect(new Set(data?.map((row) => row.guest_id))).toEqual(new Set([USER_FOUR]));
+
+    const payment = await user.rpc("submit_own_payment", {
+      p_reservation_id: USER_FOUR_RESERVATION,
+      p_method: "bank_transfer",
+      p_notes: "Live RLS test transfer proof",
+    });
+    expect(payment.error).toBeNull();
+    expect(payment.data?.status).toBe("unpaid");
+  });
+
   it("prevents a guest from reading another guest's reservation", async () => {
     const guest = await signIn("guest1@hotel-sca.test");
     const { data, error } = await guest
@@ -101,22 +120,35 @@ describe.skipIf(!enabled)("live database RLS against the seeded demo project", (
     const { data, error } = await receptionist.from("reservations").select("id");
 
     expect(error).toBeNull();
-    expect(new Set(data?.map((row) => row.id)).size).toBeGreaterThanOrEqual(5);
+    expect(new Set(data?.map((row) => row.id)).size).toBeGreaterThanOrEqual(6);
   });
 
-  it("denies revenue reports to non-admin staff", async () => {
+  it("denies revenue reports to receptionist and admin", async () => {
     const receptionist = await signIn("receptionist@hotel-sca.test");
-    const { error } = await receptionist.rpc("report_revenue", {
+    const receptionistReport = await receptionist.rpc("report_revenue", {
       p_from: "2026-01-01",
       p_to: "2026-12-31",
     });
+    expect(receptionistReport.error).not.toBeNull();
 
-    expect(error).not.toBeNull();
+    const admin = await signIn("admin@hotel-sca.test");
+    const occupancy = await admin.rpc("report_occupancy", {
+      p_from: "2026-01-01",
+      p_to: "2026-12-31",
+    });
+    expect(occupancy.error).toBeNull();
+    expect(occupancy.data).toHaveProperty("total_rooms");
+
+    const adminRevenue = await admin.rpc("report_revenue", {
+      p_from: "2026-01-01",
+      p_to: "2026-12-31",
+    });
+    expect(adminRevenue.error).not.toBeNull();
   });
 
-  it("allows admins to read revenue reports", async () => {
-    const admin = await signIn("admin@hotel-sca.test");
-    const { data, error } = await admin.rpc("report_revenue", {
+  it("allows superadmins to read financial revenue reports", async () => {
+    const superadmin = await signIn("superadmin@hotel-sca.test");
+    const { data, error } = await superadmin.rpc("report_revenue", {
       p_from: "2026-01-01",
       p_to: "2026-12-31",
     });

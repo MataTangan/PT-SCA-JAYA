@@ -9,6 +9,7 @@ import {
 } from "../../../shared/schemas";
 import { uuidSchema } from "../../../shared/schemas/common";
 import { mapSupabaseError } from "../../shared/errors";
+import { requireStaff, requireUserId } from "../../shared/utils/auth";
 import { parseInput } from "../../shared/validators";
 import { createRoomAllocationRepository, type AllocationWithRoom } from "./repository";
 
@@ -18,6 +19,7 @@ export function createRoomAllocationService(client: SupabaseClient<Database>) {
   return {
     async allocateRoom(input: AllocateRoomInput): Promise<ReservationRoom> {
       const parsed = parseInput(allocateRoomSchema, input);
+      await requireStaff(client, "Staff privileges are required to allocate rooms");
       try {
         return await repository.allocate(parsed.reservationId, parsed.roomId);
       } catch (error) {
@@ -27,6 +29,7 @@ export function createRoomAllocationService(client: SupabaseClient<Database>) {
 
     async releaseRoom(input: ReleaseRoomInput): Promise<ReservationRoom> {
       const parsed = parseInput(releaseRoomSchema, input);
+      await requireStaff(client, "Staff privileges are required to release rooms");
       try {
         return await repository.release(parsed.reservationRoomId, parsed.reason);
       } catch (error) {
@@ -45,6 +48,7 @@ export function createRoomAllocationService(client: SupabaseClient<Database>) {
       if (input.roomId !== undefined) {
         parseInput(uuidSchema, input.roomId);
       }
+      await requireUserId(client);
       return repository.list(input);
     },
   };
