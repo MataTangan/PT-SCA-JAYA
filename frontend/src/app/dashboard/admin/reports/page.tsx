@@ -1,188 +1,82 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
-import { canViewFinancialReports, useAuthSession } from "@/lib/rbac";
+import SelectDropdown from "@/components/ui/SelectDropdown";
+import { downloadCsv, formatExportTimestamp, type CsvColumn } from "@/lib/exportReport";
+import {
+  formatRupiah,
+  formatShortDate,
+  getOccupancyReport,
+  getRevenueReport,
+  todayIso,
+  useHotelRefreshSignal,
+  type OccupancyDayRow,
+  type OccupancyReportData,
+  type ReservationItem,
+  type RevenueReportData,
+} from "@/lib/hotelService";
+import { canViewFinancialReports, getRoleDisplayLabel, useAuthSession } from "@/lib/rbac";
 
 type Tab = "occupancy" | "transactions";
-type PaymentStatus = "Paid" | "Unpaid";
 
-type Transaction = {
-  id: string;
-  guest: string;
-  type: string;
-  checkIn: string;
-  checkOut: string;
-  status: string;
-  payment: PaymentStatus;
-  total: number;
-};
-
-const ACTIVE_ROOMS = 12;
-
-const transactions: Transaction[] = [
-  {
-    id: "R001",
-    guest: "Budi Santoso",
-    type: "Deluxe",
-    checkIn: "2026-11-11",
-    checkOut: "2026-11-14",
-    status: "Checked In",
-    payment: "Paid",
-    total: 2250000,
-  },
-  {
-    id: "R002",
-    guest: "Sinta Dewi",
-    type: "Superior",
-    checkIn: "2026-11-13",
-    checkOut: "2026-11-15",
-    status: "Reserved",
-    payment: "Unpaid",
-    total: 900000,
-  },
-  {
-    id: "R005",
-    guest: "Sinta Dewi",
-    type: "Deluxe",
-    checkIn: "2026-11-03",
-    checkOut: "2026-11-05",
-    status: "Completed",
-    payment: "Paid",
-    total: 1500000,
-  },
-  {
-    id: "R006",
-    guest: "Andi Wijaya",
-    type: "Superior",
-    checkIn: "2026-11-12",
-    checkOut: "2026-11-14",
-    status: "Checked In",
-    payment: "Unpaid",
-    total: 900000,
-  },
-  {
-    id: "R007",
-    guest: "Dewi Lestari",
-    type: "Suite",
-    checkIn: "2026-11-06",
-    checkOut: "2026-11-08",
-    status: "Completed",
-    payment: "Paid",
-    total: 1900000,
-  },
-  {
-    id: "R008",
-    guest: "Rizky Maulana",
-    type: "Deluxe",
-    checkIn: "2026-11-08",
-    checkOut: "2026-11-10",
-    status: "Completed",
-    payment: "Paid",
-    total: 1200000,
-  },
-  {
-    id: "R009",
-    guest: "Nadia Putri",
-    type: "Superior",
-    checkIn: "2026-11-09",
-    checkOut: "2026-11-11",
-    status: "Completed",
-    payment: "Paid",
-    total: 900000,
-  },
-  {
-    id: "R010",
-    guest: "Fajar Nugraha",
-    type: "Suite",
-    checkIn: "2026-11-10",
-    checkOut: "2026-11-12",
-    status: "Completed",
-    payment: "Paid",
-    total: 650000,
-  },
+const PAYMENT_FILTER_OPTIONS = [
+  { value: "all", label: "All Statuses" },
+  { value: "paid", label: "Paid" },
+  { value: "unpaid", label: "Unpaid" },
 ];
 
-const dailyOccupied = [
-  1, 0, 1, 1, 1, 0, 1, 2, 1, 1, 0, 1, 1, 2, 1, 1, 0, 1, 2, 1, 1, 0, 1, 2, 1, 1, 0, 1, 2, 1, 1,
+const OCCUPANCY_CSV_COLUMNS: CsvColumn<OccupancyDayRow>[] = [
+  { header: "Date", value: (row) => row.date },
+  { header: "Occupied Rooms", value: (row) => row.occupied },
+  { header: "Reserved Rooms", value: (row) => row.reserved },
+  { header: "Available Rooms", value: (row) => row.available },
+  { header: "Occupancy (%)", value: (row) => row.occupancyPct },
 ];
 
-const dailyReserved = [
-  0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+const TRANSACTION_CSV_COLUMNS: CsvColumn<ReservationItem>[] = [
+  { header: "Reservation Code", value: (row) => row.reservationCode },
+  { header: "Guest Name", value: (row) => row.guestName },
+  { header: "Guest Email", value: (row) => row.guestEmail },
+  { header: "Room Type", value: (row) => row.roomTypeName },
+  { header: "Check-in", value: (row) => row.checkInDate },
+  { header: "Check-out", value: (row) => row.checkOutDate },
+  { header: "Reservation Status", value: (row) => row.status },
+  { header: "Payment Method", value: (row) => row.payment?.method ?? "-" },
+  { header: "Payment Status", value: (row) => row.payment?.status ?? "unpaid" },
+  {
+    header: "Paid At",
+    value: (row) => (row.payment?.paidAt ? row.payment.paidAt.slice(0, 10) : "-"),
+  },
+  { header: "Total Amount (IDR)", value: (row) => row.totalAmount },
 ];
 
-function getToday() {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-function getMonthStart() {
+function getMonthStart(): string {
   const today = new Date();
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, "0");
-
   return `${year}-${month}-01`;
 }
 
-function formatRupiah(value: number) {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function formatDate(value: string) {
-  return new Date(value + "T00:00:00").toLocaleDateString("en-US", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-function getDateRange(start: string, end: string) {
-  if (!start || !end || start > end) return [];
-
-  const dates: string[] = [];
-  const current = new Date(start + "T00:00:00");
-  const last = new Date(end + "T00:00:00");
-
-  while (current <= last && dates.length < 366) {
-    const year = current.getFullYear();
-    const month = String(current.getMonth() + 1).padStart(2, "0");
-    const day = String(current.getDate()).padStart(2, "0");
-
-    dates.push(`${year}-${month}-${day}`);
-    current.setDate(current.getDate() + 1);
+function formatReservationStatus(status: ReservationItem["status"]): string {
+  switch (status) {
+    case "pending":
+      return "Pending";
+    case "confirmed":
+      return "Confirmed";
+    case "checked_in":
+      return "Checked In";
+    case "completed":
+      return "Completed";
+    case "cancelled":
+      return "Cancelled";
   }
-
-  return dates;
-}
-
-function getOccupancy(date: string) {
-  const day = Number(date.slice(8, 10));
-  const index = (day - 1) % dailyOccupied.length;
-
-  const occupied = dailyOccupied[index];
-  const reserved = dailyReserved[index];
-  const empty = Math.max(0, ACTIVE_ROOMS - occupied - reserved);
-
-  return {
-    date,
-    occupied,
-    reserved,
-    empty,
-    percentage: Math.round((occupied / ACTIVE_ROOMS) * 100),
-  };
 }
 
 export default function AdminReportsPage() {
   const { session } = useAuthSession();
+  const refreshSignal = useHotelRefreshSignal();
   const canViewFinancials = canViewFinancialReports(session?.role);
 
   const [activeTab, setActiveTab] = useState<Tab>("occupancy");
@@ -190,54 +84,85 @@ export default function AdminReportsPage() {
     activeTab === "transactions" && !canViewFinancials ? "occupancy" : activeTab;
 
   const [startDate, setStartDate] = useState(getMonthStart);
-  const [endDate, setEndDate] = useState(getToday());
+  const [endDate, setEndDate] = useState(todayIso);
 
   const [appliedStart, setAppliedStart] = useState(getMonthStart);
-  const [appliedEnd, setAppliedEnd] = useState(getToday());
+  const [appliedEnd, setAppliedEnd] = useState(todayIso);
 
   const [search, setSearch] = useState("");
-  const [paymentFilter, setPaymentFilter] = useState("All Statuses");
-
+  const [paymentFilter, setPaymentFilter] = useState("all");
   const [dateError, setDateError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [exportStatus, setExportStatus] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  const dateRange = useMemo(
-    () => getDateRange(appliedStart, appliedEnd),
-    [appliedStart, appliedEnd],
-  );
+  const [occupancyReport, setOccupancyReport] = useState<OccupancyReportData | null>(null);
+  const [revenueReport, setRevenueReport] = useState<RevenueReportData | null>(null);
 
-  const occupancyData = useMemo(() => dateRange.map((date) => getOccupancy(date)), [dateRange]);
+  useEffect(() => {
+    let cancelled = false;
 
-  const averageOccupancy = useMemo(() => {
-    if (occupancyData.length === 0) return 0;
+    const loadReports = async () => {
+      try {
+        const occPromise = getOccupancyReport({ from: appliedStart, to: appliedEnd });
+        const revPromise = canViewFinancials
+          ? getRevenueReport({ from: appliedStart, to: appliedEnd })
+          : Promise.resolve(null);
 
-    const total = occupancyData.reduce((sum, item) => sum + item.percentage, 0);
+        const [occ, rev] = await Promise.all([occPromise, revPromise]);
+        if (cancelled) return;
+        setOccupancyReport(occ);
+        setRevenueReport(rev);
+        setLoadError("");
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Unable to load report data.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
 
-    return Math.round(total / occupancyData.length);
-  }, [occupancyData]);
+    void loadReports();
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedStart, appliedEnd, canViewFinancials, refreshSignal]);
+
+  const filteredOccupancyRows = useMemo(() => {
+    const rows = occupancyReport?.dailyRows ?? [];
+    const keyword = search.trim();
+    if (!keyword) return rows;
+    return rows.filter((item) => item.date.includes(keyword));
+  }, [occupancyReport, search]);
 
   const filteredTransactions = useMemo(() => {
-    return transactions.filter((item) => {
-      const matchesDate = item.checkIn >= appliedStart && item.checkIn <= appliedEnd;
-
+    const rows = revenueReport?.transactions ?? [];
+    const keyword = search.trim().toLowerCase();
+    return rows.filter((item) => {
       const matchesSearch =
-        item.id.toLowerCase().includes(search.toLowerCase()) ||
-        item.guest.toLowerCase().includes(search.toLowerCase()) ||
-        item.type.toLowerCase().includes(search.toLowerCase());
+        !keyword ||
+        item.reservationCode.toLowerCase().includes(keyword) ||
+        item.guestName.toLowerCase().includes(keyword) ||
+        item.roomTypeName.toLowerCase().includes(keyword);
 
-      const matchesPayment = paymentFilter === "All Statuses" || item.payment === paymentFilter;
+      const isPaid = item.payment?.status === "paid";
+      const matchesPayment =
+        paymentFilter === "all" || (paymentFilter === "paid" ? isPaid : !isPaid);
 
-      return matchesDate && matchesSearch && matchesPayment;
+      return matchesSearch && matchesPayment;
     });
-  }, [appliedStart, appliedEnd, search, paymentFilter]);
+  }, [revenueReport, search, paymentFilter]);
 
   const transactionSummary = useMemo(() => {
-    const paid = filteredTransactions.filter((item) => item.payment === "Paid");
-    const unpaid = filteredTransactions.filter((item) => item.payment === "Unpaid");
-
+    const paidRows = filteredTransactions.filter((item) => item.payment?.status === "paid");
+    const unpaidRows = filteredTransactions.filter((item) => item.payment?.status !== "paid");
     return {
       total: filteredTransactions.length,
-      paid: paid.reduce((sum, item) => sum + item.total, 0),
-      unpaid: unpaid.reduce((sum, item) => sum + item.total, 0),
+      paid: paidRows.reduce((sum, item) => sum + item.totalAmount, 0),
+      unpaid: unpaidRows.reduce((sum, item) => sum + item.totalAmount, 0),
     };
   }, [filteredTransactions]);
 
@@ -246,68 +171,181 @@ export default function AdminReportsPage() {
       setDateError("Start and end dates are required.");
       return;
     }
-
     if (startDate > endDate) {
       setDateError("The start date cannot be later than the end date.");
       return;
     }
 
     setDateError("");
+    setExportStatus("");
+    setLoading(true);
     setAppliedStart(startDate);
     setAppliedEnd(endDate);
   }
 
+  function handleExportCsv() {
+    const timestamp = formatExportTimestamp();
+    if (effectiveTab === "transactions" && canViewFinancials) {
+      if (filteredTransactions.length === 0) return;
+      const filename = `financial-transactions_${appliedStart}_${appliedEnd}_${timestamp}.csv`;
+      downloadCsv(filename, filteredTransactions, TRANSACTION_CSV_COLUMNS);
+      setExportStatus(`Exported ${filteredTransactions.length} transaction rows to ${filename}.`);
+      return;
+    }
+
+    if (filteredOccupancyRows.length === 0) return;
+    const filename = `occupancy-report_${appliedStart}_${appliedEnd}_${timestamp}.csv`;
+    downloadCsv(filename, filteredOccupancyRows, OCCUPANCY_CSV_COLUMNS);
+    setExportStatus(
+      `Exported ${filteredOccupancyRows.length} daily occupancy rows to ${filename}.`,
+    );
+  }
+
+  function handlePrintReport() {
+    if (typeof window === "undefined") return;
+    window.print();
+  }
+
+  const canExportCurrentTab =
+    !loading &&
+    (effectiveTab === "transactions"
+      ? canViewFinancials && filteredTransactions.length > 0
+      : filteredOccupancyRows.length > 0);
+
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8]">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8] text-[#343A3D]">
       <AdminSidebar />
 
-      <div className="min-h-screen min-w-0 w-full md:ml-[210px] md:w-[calc(100%-210px)]">
+      <div className="print-main-shell min-h-screen min-w-0 w-full md:ml-[210px] md:w-[calc(100%-210px)]">
         <AdminTopbar />
 
-        {/* Spacing for the fixed Topbar */}
-        <div className="h-[60px] md:h-[50px]" />
+        <div className="no-print h-[60px] md:h-[50px]" aria-hidden="true" />
 
         <main className="w-full min-w-0 px-4 pb-6 pt-5 sm:px-6 md:px-6 md:pt-6 lg:px-8">
-          <div className="min-w-0 rounded-2xl border border-[#E8DED0] bg-[#FFFDFA] px-3 pb-5 pt-3 sm:px-5 lg:px-7">
+          <div className="print-card min-w-0 rounded-2xl border border-[#E8DED0] bg-[#FFFDFA] px-3 pb-5 pt-4 sm:px-5 lg:px-7">
+            {/* Print-Only Formal Header */}
+            <header className="print-only mb-5 border-b border-[#D8CFC1] pb-4">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#785E33]">
+                SCA JAYA HOTEL · OFFICIAL REPORT
+              </p>
+              <h1 className="mt-1 text-2xl font-bold text-[#192B35]">
+                {effectiveTab === "transactions"
+                  ? "Financial Revenue & Transactions Report"
+                  : "Room Occupancy Operational Report"}
+              </h1>
+              <div className="mt-2 flex flex-wrap gap-6 text-xs text-[#4A433A]">
+                <span>
+                  Period: {formatShortDate(appliedStart)} to {formatShortDate(appliedEnd)}
+                </span>
+                <span>
+                  Prepared by: {session?.name ?? "Administrator"} (
+                  {getRoleDisplayLabel(session?.role)})
+                </span>
+                <span>Generated: {formatShortDate(todayIso())}</span>
+              </div>
+            </header>
+
+            {/* Page Intro & Export Actions */}
+            <div className="no-print mb-5 flex flex-col justify-between gap-4 border-b border-[#EEEAE3] pb-4 lg:flex-row lg:items-center">
+              <div>
+                <h1 className="font-heading text-2xl font-semibold text-[#192B35] sm:text-3xl">
+                  Hotel Reports &amp; Exports
+                </h1>
+                <p className="mt-1 text-xs text-[#615A50] sm:text-sm">
+                  {canViewFinancials
+                    ? "Analyze occupancy and financial revenue, then export clean CSV or print-ready PDF reports."
+                    : "Review operational occupancy across dates and export CSV or print-ready PDF reports."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={!canExportCurrentTab}
+                  className="min-h-[44px] rounded-xl bg-[#192B35] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#2A4250] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+                >
+                  Export CSV
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrintReport}
+                  disabled={loading}
+                  className="min-h-[44px] rounded-xl border border-[#C6A46A] bg-[#FAF4E8] px-4 py-2 text-xs font-semibold text-[#192B35] transition hover:bg-[#F2E5CE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+                >
+                  Print / Export PDF
+                </button>
+              </div>
+            </div>
+
+            {exportStatus && (
+              <div
+                role="status"
+                className="no-print mb-4 rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-4 py-2.5 text-xs font-medium text-[#35553A]"
+              >
+                {exportStatus}
+              </div>
+            )}
+
+            {loadError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-4 py-3 text-xs font-medium text-[#8F4339]"
+              >
+                {loadError}
+              </div>
+            )}
+
             {/* Date Range Filter */}
-            <div className="mb-4 grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
+            <div className="no-print mb-4 grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
               <div className="flex min-w-0 flex-col gap-1">
-                <label className="text-[12px] font-medium text-gray-600">From</label>
+                <label className="text-xs font-medium text-[#575148]">From</label>
                 <input
                   type="date"
                   value={startDate}
                   max={endDate || undefined}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-[14px] text-[#192B35] outline-none focus:border-[#C6A46A] sm:h-8 sm:w-[145px]"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[165px]"
                 />
               </div>
 
               <div className="flex min-w-0 flex-col gap-1">
-                <label className="text-[12px] font-medium text-gray-600">To</label>
+                <label className="text-xs font-medium text-[#575148]">To</label>
                 <input
                   type="date"
                   value={endDate}
                   min={startDate || undefined}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-[14px] text-[#192B35] outline-none focus:border-[#C6A46A] sm:h-8 sm:w-[145px]"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[165px]"
                 />
               </div>
 
               <button
+                type="button"
                 onClick={applyDateFilter}
-                className="h-9 w-full rounded-xl bg-[#C6A46A] px-5 text-[14px] font-semibold text-[#192B35] transition hover:bg-[#B8955D] sm:h-8 sm:w-auto"
+                className="min-h-[44px] w-full rounded-xl bg-[#C6A46A] px-5 text-sm font-semibold text-[#192B35] transition hover:bg-[#B8955D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#192B35] sm:w-auto"
               >
-                Apply
+                Apply Period
               </button>
             </div>
 
-            {dateError && <p className="mb-4 text-xs text-red-600">{dateError}</p>}
+            {dateError && (
+              <p role="alert" className="no-print mb-4 text-xs font-medium text-[#8F4339]">
+                {dateError}
+              </p>
+            )}
 
             {/* Report Tabs */}
-            <div className="mb-5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <div className="no-print mb-5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
               <button
-                onClick={() => setActiveTab("occupancy")}
-                className={`rounded-xl border px-4 py-3 text-sm font-semibold transition sm:px-5 ${
+                type="button"
+                onClick={() => {
+                  setActiveTab("occupancy");
+                  setSearch("");
+                  setExportStatus("");
+                }}
+                className={`min-h-[44px] rounded-xl border px-4 py-2.5 text-sm font-semibold transition sm:px-5 ${
                   effectiveTab === "occupancy"
                     ? "border-[#192B35] bg-[#192B35] text-white"
                     : "border-[#E5D9C8] bg-white text-[#192B35] hover:bg-[#F7F3EC]"
@@ -318,8 +356,13 @@ export default function AdminReportsPage() {
 
               {canViewFinancials ? (
                 <button
-                  onClick={() => setActiveTab("transactions")}
-                  className={`rounded-xl border px-4 py-3 text-sm font-semibold transition sm:px-5 ${
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("transactions");
+                    setSearch("");
+                    setExportStatus("");
+                  }}
+                  className={`min-h-[44px] rounded-xl border px-4 py-2.5 text-sm font-semibold transition sm:px-5 ${
                     effectiveTab === "transactions"
                       ? "border-[#192B35] bg-[#192B35] text-white"
                       : "border-[#E5D9C8] bg-white text-[#192B35] hover:bg-[#F7F3EC]"
@@ -328,7 +371,7 @@ export default function AdminReportsPage() {
                   Transactions &amp; Payments (Financial)
                 </button>
               ) : (
-                <span className="inline-flex items-center rounded-xl border border-dashed border-[#E2D8C8] bg-[#FAF7F1] px-4 py-3 text-xs font-medium text-gray-500">
+                <span className="inline-flex min-h-[44px] items-center rounded-xl border border-dashed border-[#E2D8C8] bg-[#FAF7F1] px-4 py-2.5 text-xs font-medium text-[#615A50]">
                   Financial Revenue Reports (Super Admin Only)
                 </span>
               )}
@@ -337,39 +380,44 @@ export default function AdminReportsPage() {
             {/* OCCUPANCY TAB */}
             {effectiveTab === "occupancy" && (
               <>
-                {/* Occupancy Summary */}
                 <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 md:gap-4">
                   <div className="rounded-2xl border border-[#E8DED0] border-t-[5px] border-t-[#C6A46A] bg-white p-4 sm:p-5">
-                    <p className="text-3xl font-semibold text-[#192B35]">{averageOccupancy}%</p>
-                    <p className="mt-1 text-sm text-gray-500">Average Occupancy</p>
+                    <p className="text-3xl font-semibold text-[#192B35]">
+                      {loading ? "..." : `${occupancyReport?.occupancyRate ?? 0}%`}
+                    </p>
+                    <p className="mt-1 text-sm text-[#615A50]">Average Occupancy</p>
                   </div>
 
                   <div className="rounded-2xl border border-[#E8DED0] border-t-[5px] border-t-[#A5B1A0] bg-white p-4 sm:p-5">
-                    <p className="text-3xl font-semibold text-[#192B35]">{dateRange.length}</p>
-                    <p className="mt-1 text-sm text-gray-500">Days in Period</p>
+                    <p className="text-3xl font-semibold text-[#192B35]">
+                      {loading ? "..." : (occupancyReport?.days ?? 0)}
+                    </p>
+                    <p className="mt-1 text-sm text-[#615A50]">Days in Period</p>
                   </div>
 
                   <div className="rounded-2xl border border-[#E8DED0] border-t-[5px] border-t-[#192B35] bg-white p-4 sm:col-span-2 sm:p-5 md:col-span-1">
-                    <p className="text-3xl font-semibold text-[#192B35]">{ACTIVE_ROOMS}</p>
-                    <p className="mt-1 text-sm text-gray-500">Active Rooms</p>
+                    <p className="text-3xl font-semibold text-[#192B35]">
+                      {loading ? "..." : (occupancyReport?.totalRooms ?? 0)}
+                    </p>
+                    <p className="mt-1 text-sm text-[#615A50]">Active Rooms</p>
                   </div>
                 </div>
 
                 {/* Search */}
-                <div className="mb-4 flex flex-wrap items-center gap-3">
+                <div className="no-print mb-4 flex flex-wrap items-center gap-3">
                   <input
                     type="text"
-                    placeholder="Search date..."
+                    placeholder="Filter by date (YYYY-MM-DD)..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="h-9 w-full max-w-none rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-[12px] outline-none focus:border-[#C6A46A] sm:h-8 sm:max-w-[280px]"
+                    className="min-h-[44px] w-full max-w-none rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm outline-none focus:border-[#C6A46A] sm:max-w-[280px]"
                   />
                 </div>
 
                 {/* Occupancy Table */}
                 <div className="w-full overflow-x-auto">
                   <table className="w-full min-w-[650px] table-fixed text-left text-xs md:min-w-0">
-                    <thead className="border-b border-[#E5D9C8] text-xs uppercase text-gray-500">
+                    <thead className="border-b border-[#E5D9C8] text-xs uppercase text-[#615A50]">
                       <tr>
                         <th className="w-[24%] px-3 py-4 font-medium">Date</th>
                         <th className="w-[15%] px-3 py-4 font-medium">Occupied</th>
@@ -380,22 +428,26 @@ export default function AdminReportsPage() {
                     </thead>
 
                     <tbody className="divide-y divide-[#E8DED0]">
-                      {occupancyData
-                        .filter((item) => item.date.includes(search))
-                        .map((item) => (
+                      {loading ? (
+                        <tr>
+                          <td colSpan={5} className="px-3 py-10 text-center text-[#6E655A]">
+                            Calculating occupancy report...
+                          </td>
+                        </tr>
+                      ) : filteredOccupancyRows.length > 0 ? (
+                        filteredOccupancyRows.map((item) => (
                           <tr key={item.date} className="transition hover:bg-[#FAF7F1]">
-                            <td className="px-3 py-4 text-[#192B35]">{item.date}</td>
+                            <td className="px-3 py-4 font-medium text-[#192B35]">{item.date}</td>
                             <td className="px-3 py-4 text-[#192B35]">{item.occupied}</td>
                             <td className="px-3 py-4 text-[#192B35]">{item.reserved}</td>
-                            <td className="px-3 py-4 text-[#192B35]">{item.empty}</td>
-                            <td className="px-3 py-4 text-[#192B35]">{item.percentage}%</td>
+                            <td className="px-3 py-4 text-[#192B35]">{item.available}</td>
+                            <td className="px-3 py-4 text-[#192B35]">{item.occupancyPct}%</td>
                           </tr>
-                        ))}
-
-                      {occupancyData.filter((item) => item.date.includes(search)).length === 0 && (
+                        ))
+                      ) : (
                         <tr>
-                          <td colSpan={5} className="px-3 py-10 text-center text-gray-400">
-                            No occupancy data available.
+                          <td colSpan={5} className="px-3 py-10 text-center text-[#6E655A]">
+                            No occupancy data matches this period.
                           </td>
                         </tr>
                       )}
@@ -408,108 +460,116 @@ export default function AdminReportsPage() {
             {/* TRANSACTIONS TAB (Super Admin only) */}
             {effectiveTab === "transactions" && canViewFinancials && (
               <>
-                {/* Transaction Summary */}
                 <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 md:gap-4">
                   <div className="rounded-2xl border border-[#E8DED0] border-t-[5px] border-t-[#C6A46A] bg-white p-4 sm:p-5">
                     <p className="text-3xl font-semibold text-[#192B35]">
-                      {transactionSummary.total}
+                      {loading ? "..." : transactionSummary.total}
                     </p>
-                    <p className="mt-1 text-sm text-gray-500">Transactions</p>
+                    <p className="mt-1 text-sm text-[#615A50]">Filtered Transactions</p>
                   </div>
 
                   <div className="rounded-2xl border border-[#E8DED0] border-t-[5px] border-t-[#A5B1A0] bg-white p-4 sm:p-5">
                     <p className="break-words text-2xl font-semibold text-[#192B35]">
-                      {formatRupiah(transactionSummary.paid)}
+                      {loading ? "..." : formatRupiah(transactionSummary.paid)}
                     </p>
-                    <p className="mt-1 text-sm text-gray-500">Paid</p>
+                    <p className="mt-1 text-sm text-[#615A50]">Paid Revenue</p>
                   </div>
 
                   <div className="rounded-2xl border border-[#E8DED0] border-t-[5px] border-t-[#192B35] bg-white p-4 sm:col-span-2 sm:p-5 md:col-span-1">
                     <p className="break-words text-2xl font-semibold text-[#192B35]">
-                      {formatRupiah(transactionSummary.unpaid)}
+                      {loading ? "..." : formatRupiah(transactionSummary.unpaid)}
                     </p>
-                    <p className="mt-1 text-sm text-gray-500">Unpaid</p>
+                    <p className="mt-1 text-sm text-[#615A50]">Unpaid Receivables</p>
                   </div>
                 </div>
 
                 {/* Search and Payment Filter */}
-                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="no-print mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                   <input
                     type="text"
-                    placeholder="Search..."
+                    placeholder="Search reservation code, guest, or room type..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-[12px] outline-none focus:border-[#C6A46A] sm:h-8 sm:w-[280px]"
+                    className="min-h-[44px] w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm outline-none focus:border-[#C6A46A] sm:w-[290px]"
                   />
 
-                  <select
+                  <SelectDropdown
+                    ariaLabel="Filter payment status"
                     value={paymentFilter}
-                    onChange={(e) => setPaymentFilter(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3 text-[12px] text-[#192B35] outline-none focus:border-[#C6A46A] sm:h-8 sm:w-auto"
-                  >
-                    <option>All Statuses</option>
-                    <option>Paid</option>
-                    <option>Unpaid</option>
-                  </select>
+                    onChange={setPaymentFilter}
+                    options={PAYMENT_FILTER_OPTIONS}
+                    className="w-full sm:w-[190px]"
+                  />
                 </div>
 
                 {/* Transaction Table */}
                 <div className="w-full overflow-x-auto">
                   <table className="w-full min-w-[900px] table-fixed text-left text-xs md:min-w-0">
-                    <thead className="border-b border-[#E5D9C8] text-xs uppercase text-gray-500">
+                    <thead className="border-b border-[#E5D9C8] text-xs uppercase text-[#615A50]">
                       <tr>
-                        <th className="w-[8%] px-3 py-4 font-medium">ID</th>
-                        <th className="w-[16%] px-3 py-4 font-medium">Guest</th>
-                        <th className="w-[11%] px-3 py-4 font-medium">Type</th>
-                        <th className="w-[23%] px-3 py-4 font-medium">Dates</th>
-                        <th className="w-[13%] px-3 py-4 font-medium">Status</th>
-                        <th className="w-[15%] px-3 py-4 font-medium">Payment</th>
+                        <th className="w-[14%] px-3 py-4 font-medium">Code</th>
+                        <th className="w-[17%] px-3 py-4 font-medium">Guest</th>
+                        <th className="w-[12%] px-3 py-4 font-medium">Room Type</th>
+                        <th className="w-[21%] px-3 py-4 font-medium">Stay Dates</th>
+                        <th className="w-[12%] px-3 py-4 font-medium">Status</th>
+                        <th className="w-[10%] px-3 py-4 font-medium">Payment</th>
                         <th className="w-[14%] px-3 py-4 font-medium">Total</th>
                       </tr>
                     </thead>
 
                     <tbody className="divide-y divide-[#E8DED0]">
-                      {filteredTransactions.map((item) => (
-                        <tr key={item.id} className="transition hover:bg-[#FAF7F1]">
-                          <td className="px-3 py-4 text-[#192B35]">{item.id}</td>
-                          <td className="px-3 py-4 text-[#192B35]">{item.guest}</td>
-                          <td className="px-3 py-4 text-[#192B35]">{item.type}</td>
-                          <td className="px-3 py-4 text-[#192B35]">
-                            {item.checkIn} → {item.checkOut}
-                          </td>
-                          <td className="px-3 py-4">
-                            <span
-                              className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs ${
-                                item.status === "Checked In"
-                                  ? "bg-[#E2E9E0] text-[#49664E]"
-                                  : item.status === "Reserved"
-                                    ? "bg-[#F4E7C9] text-[#8A6A2E]"
-                                    : "bg-[#EEEAE3] text-[#68645D]"
-                              }`}
-                            >
-                              {item.status}
-                            </span>
-                          </td>
-                          <td className="px-3 py-4">
-                            <span
-                              className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs ${
-                                item.payment === "Paid"
-                                  ? "bg-[#E2E9E0] text-[#49664E]"
-                                  : "bg-[#F3DAD5] text-[#A45E52]"
-                              }`}
-                            >
-                              {item.payment}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-4 text-[#192B35]">
-                            {formatRupiah(item.total)}
+                      {loading ? (
+                        <tr>
+                          <td colSpan={7} className="px-3 py-10 text-center text-[#6E655A]">
+                            Loading financial transactions...
                           </td>
                         </tr>
-                      ))}
-
-                      {filteredTransactions.length === 0 && (
+                      ) : filteredTransactions.length > 0 ? (
+                        filteredTransactions.map((item) => {
+                          const isPaid = item.payment?.status === "paid";
+                          return (
+                            <tr key={item.id} className="transition hover:bg-[#FAF7F1]">
+                              <td className="px-3 py-4 font-medium text-[#192B35]">
+                                {item.reservationCode}
+                              </td>
+                              <td className="px-3 py-4 text-[#192B35]">{item.guestName}</td>
+                              <td className="px-3 py-4 text-[#192B35]">{item.roomTypeName}</td>
+                              <td className="px-3 py-4 text-[#192B35]">
+                                {item.checkInDate} → {item.checkOutDate}
+                              </td>
+                              <td className="px-3 py-4">
+                                <span
+                                  className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${
+                                    item.status === "checked_in"
+                                      ? "bg-[#E2E9E0] text-[#35553A]"
+                                      : item.status === "confirmed" || item.status === "pending"
+                                        ? "bg-[#F4E7C9] text-[#785E33]"
+                                        : "bg-[#EEEAE3] text-[#575148]"
+                                  }`}
+                                >
+                                  {formatReservationStatus(item.status)}
+                                </span>
+                              </td>
+                              <td className="px-3 py-4">
+                                <span
+                                  className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${
+                                    isPaid
+                                      ? "bg-[#E2E9E0] text-[#35553A]"
+                                      : "bg-[#F3DAD5] text-[#8F4339]"
+                                  }`}
+                                >
+                                  {isPaid ? "Paid" : "Unpaid"}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-4 font-medium text-[#192B35]">
+                                {formatRupiah(item.totalAmount)}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
                         <tr>
-                          <td colSpan={7} className="px-3 py-10 text-center text-gray-400">
+                          <td colSpan={7} className="px-3 py-10 text-center text-[#6E655A]">
                             No transactions found for this period.
                           </td>
                         </tr>
@@ -521,8 +581,8 @@ export default function AdminReportsPage() {
             )}
 
             <div className="mt-5 border-t border-[#E8DED0] pt-4">
-              <p className="text-[11px] text-gray-400">
-                Report Period: {formatDate(appliedStart)} – {formatDate(appliedEnd)}
+              <p className="text-xs text-[#6E655A]">
+                Report Period: {formatShortDate(appliedStart)} to {formatShortDate(appliedEnd)}
               </p>
             </div>
           </div>

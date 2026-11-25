@@ -1,323 +1,286 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Sidebar from "@/components/receptionist/Sidebar";
 import Topbar from "@/components/receptionist/Topbar";
+import SelectDropdown from "@/components/ui/SelectDropdown";
+import {
+  allocateRoom,
+  cancelReservation,
+  confirmReservation,
+  findAvailablePhysicalRooms,
+  formatRupiah,
+  formatShortDate,
+  listReservations,
+  releaseRoom,
+  useHotelRefreshSignal,
+  verifyPaymentStatus,
+  type ReservationItem,
+  type ReservationStatus,
+  type RoomUnitItem,
+} from "@/lib/hotelService";
 
-// ==========================================
-// DATA RESERVASI DUMMY
-// ==========================================
-
-const reservationData = [
-  {
-    code: "RSV-001",
-    name: "Andi Pratama",
-    email: "andi@email.com",
-    room: "Deluxe Room",
-    roomNumber: "D-201",
-    checkIn: "2026-11-09",
-    checkOut: "2026-11-11",
-    guests: 2,
-    status: "Confirmed",
-    payment: "Paid",
-  },
-  {
-    code: "RSV-002",
-    name: "Siti Rahma",
-    email: "siti@email.com",
-    room: "Superior Room",
-    roomNumber: "Not Allocated",
-    checkIn: "2026-11-09",
-    checkOut: "2026-11-10",
-    guests: 1,
-    status: "Pending",
-    payment: "Unpaid",
-  },
-  {
-    code: "RSV-003",
-    name: "Budi Santoso",
-    email: "budi@email.com",
-    room: "Suite Room",
-    roomNumber: "SU-301",
-    checkIn: "2026-11-10",
-    checkOut: "2026-11-12",
-    guests: 2,
-    status: "Checked-in",
-    payment: "Paid",
-  },
-  {
-    code: "RSV-004",
-    name: "Dewi Anggraini",
-    email: "dewi@email.com",
-    room: "Deluxe Room",
-    roomNumber: "D-202",
-    checkIn: "2026-11-12",
-    checkOut: "2026-11-14",
-    guests: 3,
-    status: "Cancelled",
-    payment: "Unpaid",
-  },
-  {
-    code: "RSV-005",
-    name: "Rizky Maulana",
-    email: "rizky@email.com",
-    room: "Superior Room",
-    roomNumber: "S-108",
-    checkIn: "2026-11-13",
-    checkOut: "2026-11-15",
-    guests: 2,
-    status: "Confirmed",
-    payment: "Paid",
-  },
+const STATUS_FILTER_OPTIONS = [
+  { value: "all", label: "All Statuses" },
+  { value: "pending", label: "Pending" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "checked_in", label: "Checked In" },
+  { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
-type Reservation = (typeof reservationData)[number];
-
-// ==========================================
-// DATA UNIT KAMAR DUMMY
-// ==========================================
-
-const roomUnits = [
-  { number: "D-201", type: "Deluxe Room", status: "Available" },
-  { number: "D-202", type: "Deluxe Room", status: "Available" },
-  { number: "D-203", type: "Deluxe Room", status: "Available" },
-  { number: "S-105", type: "Superior Room", status: "Available" },
-  { number: "S-108", type: "Superior Room", status: "Available" },
-  { number: "S-110", type: "Superior Room", status: "Available" },
-  { number: "SU-301", type: "Suite Room", status: "Available" },
-  { number: "SU-302", type: "Suite Room", status: "Maintenance" },
-];
-
-// ==========================================
-// RIWAYAT KUNJUNGAN TAMU
-// ==========================================
-
-const visitHistory: Record<
-  string,
-  {
-    date: string;
-    room: string;
-    duration: string;
-    status: string;
-  }[]
-> = {
-  "andi@email.com": [
-    {
-      date: "2026-08-12",
-      room: "Deluxe Room",
-      duration: "2 nights",
-      status: "Completed",
-    },
-  ],
-  "budi@email.com": [
-    {
-      date: "2026-07-20",
-      room: "Suite Room",
-      duration: "2 nights",
-      status: "Completed",
-    },
-  ],
+const statusStyles: Record<ReservationStatus, string> = {
+  confirmed: "bg-[#E2E9E0] text-[#35553A]",
+  pending: "bg-[#F4E7C9] text-[#785E33]",
+  checked_in: "bg-[#DCE7F2] text-[#284E73]",
+  cancelled: "bg-[#F3DAD5] text-[#9F3D31]",
+  completed: "bg-[#EEEAE3] text-[#4C4943]",
 };
-
-// ==========================================
-// STYLE STATUS
-// ==========================================
-
-const statusStyles: Record<string, string> = {
-  Confirmed: "bg-green-100 text-green-700",
-  Pending: "bg-amber-100 text-amber-700",
-  "Checked-in": "bg-blue-100 text-blue-700",
-  Cancelled: "bg-red-100 text-red-700",
-  Completed: "bg-gray-100 text-gray-600",
-};
-
-// ==========================================
-// FORMAT TANGGAL
-// ==========================================
-
-function formatDate(date: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(date + "T00:00:00"));
-}
-
-// ==========================================
-// HALAMAN MANAJEMEN RESERVASI
-// ==========================================
 
 export default function ReservationPage() {
-  const [reservations, setReservations] = useState(reservationData);
+  const refreshSignal = useHotelRefreshSignal();
+  const [reservations, setReservations] = useState<ReservationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState("");
 
-  // Pencarian dan filter
+  // Filters
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [checkInDate, setCheckInDate] = useState("");
 
-  // Modal detail
-  const [selectedReservation, setSelectedReservation] = useState<Reservation | null>(null);
+  // Modal & allocation state
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [availableRooms, setAvailableRooms] = useState<RoomUnitItem[]>([]);
+  const [loadingRooms, setLoadingRooms] = useState(false);
+  const [selectedRoomId, setSelectedRoomId] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [modalFeedback, setModalFeedback] = useState("");
+  const [modalError, setModalError] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState(false);
 
-  // Alokasi kamar
-  const [selectedRoom, setSelectedRoom] = useState("");
-  const [allocationMessage, setAllocationMessage] = useState("");
+  useEffect(() => {
+    let cancelled = false;
 
-  // ==========================================
-  // FILTER RESERVASI
-  // ==========================================
+    listReservations()
+      .then((rows) => {
+        if (!cancelled) {
+          setReservations(rows);
+          setErrorMsg("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Failed to load reservations.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSignal]);
+
+  const selectedReservation = useMemo(
+    () => reservations.find((r) => r.id === selectedId) ?? null,
+    [reservations, selectedId],
+  );
+
+  useEffect(() => {
+    if (!selectedReservation) {
+      return;
+    }
+
+    let cancelled = false;
+
+    findAvailablePhysicalRooms({
+      roomTypeId: selectedReservation.roomTypeId,
+      checkInDate: selectedReservation.checkInDate,
+      checkOutDate: selectedReservation.checkOutDate,
+    })
+      .then((rooms) => {
+        if (!cancelled) {
+          setAvailableRooms(rooms);
+          if (selectedReservation.allocatedRooms[0]) {
+            setSelectedRoomId(selectedReservation.allocatedRooms[0].roomId);
+          } else if (rooms[0]) {
+            setSelectedRoomId(rooms[0].id);
+          } else {
+            setSelectedRoomId("");
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableRooms([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRooms(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedReservation]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setSelectedId(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedId]);
 
   const filteredReservations = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
     return reservations.filter((reservation) => {
-      const keyword = search.toLowerCase();
-
       const matchesSearch =
-        reservation.code.toLowerCase().includes(keyword) ||
-        reservation.name.toLowerCase().includes(keyword);
-
-      const matchesStatus = status === "All" || reservation.status === status;
-
-      const matchesDate = !checkInDate || reservation.checkIn === checkInDate;
-
+        !keyword ||
+        reservation.reservationCode.toLowerCase().includes(keyword) ||
+        reservation.guestName.toLowerCase().includes(keyword) ||
+        reservation.guestEmail.toLowerCase().includes(keyword);
+      const matchesStatus = statusFilter === "all" || reservation.status === statusFilter;
+      const matchesDate = !checkInDate || reservation.checkInDate === checkInDate;
       return matchesSearch && matchesStatus && matchesDate;
     });
-  }, [reservations, search, status, checkInDate]);
+  }, [reservations, search, statusFilter, checkInDate]);
 
-  // ==========================================
-  // RINGKASAN RESERVASI
-  // ==========================================
+  const selectedVisitHistory = useMemo(() => {
+    if (!selectedReservation) return [];
+    return reservations.filter(
+      (r) =>
+        r.id !== selectedReservation.id &&
+        (r.guestId === selectedReservation.guestId ||
+          r.guestEmail.toLowerCase() === selectedReservation.guestEmail.toLowerCase()),
+    );
+  }, [reservations, selectedReservation]);
+
+  function openDetail(item: ReservationItem) {
+    setSelectedId(item.id);
+    setSelectedRoomId(item.allocatedRooms[0]?.roomId ?? "");
+    setModalFeedback("");
+    setModalError("");
+    setConfirmCancel(false);
+  }
+
+  async function reloadList() {
+    const rows = await listReservations();
+    setReservations(rows);
+  }
+
+  async function handleConfirmReservation() {
+    if (!selectedReservation) return;
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await confirmReservation(selectedReservation.id);
+      await reloadList();
+      setModalFeedback("Reservation status updated to Confirmed.");
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Could not confirm reservation.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleAllocateRoom() {
+    if (!selectedReservation || !selectedRoomId) return;
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await allocateRoom({
+        reservationId: selectedReservation.id,
+        roomId: selectedRoomId,
+      });
+      if (selectedReservation.status === "pending") {
+        await confirmReservation(selectedReservation.id).catch(() => undefined);
+      }
+      await reloadList();
+      setModalFeedback("Physical room unit allocated successfully.");
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Could not allocate room.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleReleaseRoom(allocationId: string) {
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await releaseRoom(allocationId, "Released by receptionist");
+      await reloadList();
+      setModalFeedback("Room allocation released.");
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Could not release room.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleTogglePayment() {
+    if (!selectedReservation?.payment) return;
+    const nextStatus = selectedReservation.payment.status === "paid" ? "unpaid" : "paid";
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await verifyPaymentStatus({
+        paymentId: selectedReservation.payment.id,
+        status: nextStatus,
+        method: selectedReservation.payment.method ?? "cash",
+      });
+      await reloadList();
+      setModalFeedback(
+        nextStatus === "paid"
+          ? "Payment verified and marked as Paid."
+          : "Payment status reverted to Unpaid.",
+      );
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Failed to update payment status.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleCancelReservation() {
+    if (!selectedReservation) return;
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await cancelReservation(selectedReservation.id, "Cancelled by receptionist");
+      await reloadList();
+      setConfirmCancel(false);
+      setModalFeedback("Reservation has been cancelled.");
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Failed to cancel reservation.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
 
   const total = reservations.length;
-
-  const pending = reservations.filter((reservation) => reservation.status === "Pending").length;
-
-  const confirmed = reservations.filter((reservation) => reservation.status === "Confirmed").length;
-
-  const checkedIn = reservations.filter(
-    (reservation) => reservation.status === "Checked-in",
-  ).length;
+  const pendingCount = reservations.filter((r) => r.status === "pending").length;
+  const confirmedCount = reservations.filter((r) => r.status === "confirmed").length;
+  const checkedInCount = reservations.filter((r) => r.status === "checked_in").length;
 
   const summaryCards = [
-    {
-      label: "Total Reservations",
-      value: total,
-      accent: "border-t-[#C6A46A]",
-    },
-    {
-      label: "Awaiting Confirmation",
-      value: pending,
-      accent: "border-t-[#A5B1A0]",
-    },
-    {
-      label: "Confirmed",
-      value: confirmed,
-      accent: "border-t-[#192B35]",
-    },
-    {
-      label: "Currently Staying",
-      value: checkedIn,
-      accent: "border-t-[#C9897E]",
-    },
+    { label: "Total Reservations", value: total, accent: "border-t-[#C6A46A]" },
+    { label: "Awaiting Confirmation", value: pendingCount, accent: "border-t-[#A5B1A0]" },
+    { label: "Confirmed", value: confirmedCount, accent: "border-t-[#192B35]" },
+    { label: "Currently Staying", value: checkedInCount, accent: "border-t-[#C9897E]" },
   ];
 
-  // ==========================================
-  // RIWAYAT KUNJUNGAN YANG DIPILIH
-  // ==========================================
-
-  const selectedVisitHistory = selectedReservation
-    ? (visitHistory[selectedReservation.email] ?? [])
-    : [];
-
-  // ==========================================
-  // KETERSEDIAAN UNIT KAMAR
-  // ==========================================
-
-  const availableRooms = selectedReservation
-    ? roomUnits.filter((unit) => {
-        const sameType = unit.type === selectedReservation.room;
-        const isAvailable = unit.status === "Available";
-
-        const isBooked = reservations.some((reservation) => {
-          if (
-            reservation.code === selectedReservation.code ||
-            reservation.roomNumber !== unit.number ||
-            ["Cancelled", "Completed"].includes(reservation.status)
-          ) {
-            return false;
-          }
-
-          return (
-            reservation.checkIn < selectedReservation.checkOut &&
-            selectedReservation.checkIn < reservation.checkOut
-          );
-        });
-
-        return sameType && isAvailable && !isBooked;
-      })
-    : [];
-
-  // ==========================================
-  // MEMBUKA DETAIL RESERVASI
-  // ==========================================
-
-  function handleOpenDetail(reservation: Reservation) {
-    setSelectedReservation(reservation);
-
-    setSelectedRoom(reservation.roomNumber === "Not Allocated" ? "" : reservation.roomNumber);
-
-    setAllocationMessage("");
-  }
-
-  // ==========================================
-  // KONFIRMASI ALOKASI KAMAR
-  // ==========================================
-
-  function handleConfirmAllocation() {
-    if (!selectedReservation || !selectedRoom) {
-      setAllocationMessage("Please select a room unit first.");
-      return;
-    }
-
-    if (["Cancelled", "Completed"].includes(selectedReservation.status)) {
-      setAllocationMessage("This reservation cannot be allocated.");
-      return;
-    }
-
-    const selectedUnit = availableRooms.find((unit) => unit.number === selectedRoom);
-
-    if (!selectedUnit) {
-      setAllocationMessage("The selected room unit is unavailable or already occupied.");
-      return;
-    }
-
-    const updatedReservation: Reservation = {
-      ...selectedReservation,
-      roomNumber: selectedRoom,
-      status: selectedReservation.status === "Pending" ? "Confirmed" : selectedReservation.status,
-    };
-
-    setReservations((previous) =>
-      previous.map((reservation) =>
-        reservation.code === selectedReservation.code ? updatedReservation : reservation,
-      ),
-    );
-
-    setSelectedReservation(updatedReservation);
-    setAllocationMessage(`Room ${selectedRoom} has been successfully allocated.`);
-  }
-
-  // ==========================================
-  // RESET FILTER
-  // ==========================================
-
-  function handleResetFilter() {
-    setSearch("");
-    setStatus("All");
-    setCheckInDate("");
-  }
-
-  // ==========================================
-  // TAMPILAN HALAMAN
-  // ==========================================
+  const roomOptions = availableRooms.map((unit) => ({
+    value: unit.id,
+    label: `Room #${unit.roomNumber} · Floor ${unit.floor}`,
+    hint: unit.housekeepingStatus === "clean" ? "Clean" : unit.housekeepingStatus,
+  }));
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8] text-[#343A3D]">
@@ -326,195 +289,193 @@ export default function ReservationPage() {
       <div className="min-h-screen min-w-0 w-full md:ml-[210px] md:w-[calc(100%-210px)]">
         <Topbar />
 
-        <div className="h-[60px] md:h-[50px]" aria-hidden="true" />
+        <div className="h-[60px] md:h-[56px]" aria-hidden="true" />
 
         <main className="w-full min-w-0 space-y-7 px-4 pb-10 pt-5 sm:px-6 md:px-8 md:pb-16 md:pt-6">
           {/* PAGE HEADING */}
-
           <section>
             <h1 className="font-heading text-2xl font-semibold text-[#192B35] sm:text-3xl md:text-4xl">
               Reservation Management
             </h1>
-
-            <p className="mt-2 text-xs text-gray-500 sm:text-sm">
-              Manage and monitor all guest reservations at SCA JAYA Hotel.
+            <p className="mt-2 text-xs text-gray-600 sm:text-sm">
+              Confirm bookings, allocate room units, verify payments, and review guest stays.
             </p>
           </section>
 
-          {/* SUMMARY CARDS */}
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              {errorMsg}
+            </div>
+          )}
 
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+          {/* SUMMARY CARDS */}
+          <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             {summaryCards.map((item) => (
               <div
                 key={item.label}
-                className={`min-w-0 rounded-xl border border-[#E5D9C7] border-t-[5px] bg-[#FFFEFC] p-3 shadow-sm transition hover:shadow-md sm:rounded-2xl sm:p-5 md:p-4 ${item.accent}`}
+                className={`min-w-0 rounded-xl border border-[#E5D9C7] border-t-[5px] bg-[#FFFEFC] p-4 shadow-sm sm:rounded-2xl sm:p-5 ${item.accent}`}
               >
-                <p className="text-[10px] leading-4 font-bold text-gray-700 sm:whitespace-nowrap sm:text-xs md:text-sm">
-                  {item.label}
-                </p>
-
-                <h2 className="mt-3 text-xl font-bold text-[#192B35] sm:mt-5 sm:text-3xl md:text-4xl">
-                  {item.value}
+                <p className="text-xs font-bold text-gray-700 sm:text-sm">{item.label}</p>
+                <h2 className="mt-3 text-2xl font-bold text-[#192B35] sm:mt-4 sm:text-3xl">
+                  {loading ? "..." : item.value}
                 </h2>
               </div>
             ))}
           </section>
 
-          {/* DAFTAR RESERVASI */}
-
-          <div className="min-w-0 space-y-2">
-            <h2 className="font-heading text-2xl font-semibold text-[#192B35] sm:text-3xl md:text-[27px]">
+          {/* RESERVATION LIST */}
+          <section className="min-w-0 space-y-3">
+            <h2 className="font-heading text-2xl font-semibold text-[#192B35] sm:text-3xl">
               Reservation List
             </h2>
 
-            <section className="min-w-0 overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-[#E5D9C7] bg-white shadow-sm sm:rounded-2xl">
               {/* SEARCH AND FILTER */}
-
-              <div className="grid grid-cols-1 gap-3 border-b border-gray-100 p-4 sm:grid-cols-2 sm:gap-2 sm:p-5 lg:grid-cols-[180px_130px_140px_80px] lg:items-end md:p-6">
+              <div className="grid grid-cols-1 gap-3 border-b border-gray-100 p-4 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_auto] lg:items-end md:p-6">
                 <div className="min-w-0">
-                  <label className="mb-2 block text-xs font-semibold text-gray-600">
+                  <label
+                    htmlFor="rec-search"
+                    className="mb-1.5 block text-xs font-semibold text-gray-700"
+                  >
                     Search Reservations
                   </label>
-
                   <input
+                    id="rec-search"
                     type="text"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search by code or guest name..."
-                    className="h-9 w-full rounded-lg border border-gray-200 px-3 text-[12px] outline-none transition focus:border-[#C6A46A] focus:ring-2 focus:ring-[#C6A46A]/20 lg:h-8 lg:w-45 lg:px-2"
+                    placeholder="Code, guest name, or email..."
+                    className="h-11 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm text-[#192B35] outline-none transition focus:border-[#C6A46A]"
                   />
                 </div>
 
                 <div className="min-w-0">
-                  <label className="mb-2 block text-xs font-semibold text-gray-600">
-                    Reservation Status
-                  </label>
-
-                  <select
-                    value={status}
-                    onChange={(event) => setStatus(event.target.value)}
-                    className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-[12px] outline-none focus:border-[#C6A46A] lg:h-8 lg:w-30 lg:px-2"
-                  >
-                    <option value="All">All Statuses</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Confirmed">Confirmed</option>
-                    <option value="Checked-in">Checked-in</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Cancelled">Cancelled</option>
-                  </select>
+                  <p className="mb-1.5 text-xs font-semibold text-gray-700">Reservation Status</p>
+                  <SelectDropdown
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={STATUS_FILTER_OPTIONS}
+                    ariaLabel="Filter by reservation status"
+                  />
                 </div>
 
                 <div className="min-w-0">
-                  <label className="mb-2 block text-xs font-semibold text-gray-600">
+                  <label
+                    htmlFor="rec-date"
+                    className="mb-1.5 block text-xs font-semibold text-gray-700"
+                  >
                     Check-in Date
                   </label>
-
                   <input
+                    id="rec-date"
                     type="date"
                     value={checkInDate}
                     onChange={(event) => setCheckInDate(event.target.value)}
-                    className="h-9 w-full rounded-lg border border-gray-200 px-3 text-[12px] outline-none focus:border-[#C6A46A] lg:h-8 lg:w-33 lg:px-2"
+                    className="h-11 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm text-[#192B35] outline-none focus:border-[#C6A46A]"
                   />
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleResetFilter}
-                  className="h-9 w-full rounded-lg border border-gray-200 px-2 text-[12px] text-gray-600 transition hover:bg-gray-50 lg:h-8 lg:w-20"
+                  onClick={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                    setCheckInDate("");
+                  }}
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2D8C8] px-4 text-xs font-semibold text-[#192B35] transition hover:bg-[#F5F0E8] lg:w-auto"
                 >
                   Reset Filters
                 </button>
               </div>
 
               {/* TABLE */}
-
               <div className="w-full overflow-x-auto">
-                <table className="w-full min-w-[1055px] table-fixed text-left text-[11px] md:min-w-0">
-                  <thead className="border-b border-[#E2D8C8] text-[10px] uppercase text-gray-500">
+                <table className="w-full min-w-[820px] text-left text-xs">
+                  <thead className="border-b border-[#E2D8C8] bg-[#FAF8F4] text-[11px] uppercase text-gray-600">
                     <tr>
-                      <th className="w-[18%] px-3 py-3 font-medium">Code & Guest</th>
-
-                      <th className="w-[16%] px-3 py-3 font-medium">Room Type & Unit</th>
-
-                      <th className="w-[12%] px-3 py-3 font-medium">Check-in</th>
-
-                      <th className="w-[12%] px-3 py-3 font-medium">Check-out</th>
-
-                      <th className="w-[10%] px-3 py-3 font-medium">Guests</th>
-
-                      <th className="w-[14%] px-4 py-3 font-medium">Status</th>
-
-                      <th className="w-[12%] px-4 py-3 font-medium">Payment</th>
-
-                      <th className="w-[13%] px-3 py-3 text-center font-medium">Actions</th>
+                      <th className="px-4 py-3.5 font-medium">Code &amp; Guest</th>
+                      <th className="px-4 py-3.5 font-medium">Room Type &amp; Unit</th>
+                      <th className="px-4 py-3.5 font-medium">Stay Dates</th>
+                      <th className="px-4 py-3.5 font-medium">Total</th>
+                      <th className="px-4 py-3.5 font-medium">Status</th>
+                      <th className="px-4 py-3.5 font-medium">Payment</th>
+                      <th className="px-4 py-3.5 text-center font-medium">Actions</th>
                     </tr>
                   </thead>
 
                   <tbody className="divide-y divide-gray-100">
-                    {filteredReservations.map((reservation) => (
-                      <tr key={reservation.code} className="transition hover:bg-[#FAF8F4]">
-                        <td className="px-3 py-4">
-                          <p className="font-semibold text-[#192B35]">{reservation.code}</p>
+                    {!loading &&
+                      filteredReservations.map((reservation) => (
+                        <tr key={reservation.id} className="transition hover:bg-[#FAF8F4]">
+                          <td className="px-4 py-4">
+                            <p className="font-semibold text-[#192B35]">
+                              {reservation.reservationCode}
+                            </p>
+                            <p className="mt-0.5 text-xs text-gray-600">{reservation.guestName}</p>
+                          </td>
 
-                          <p className="mt-1 text-xs text-gray-500">{reservation.name}</p>
-                        </td>
+                          <td className="px-4 py-4">
+                            <p className="font-medium text-gray-800">{reservation.roomTypeName}</p>
+                            <p className="mt-0.5 text-[11px] text-gray-500">
+                              {reservation.allocatedRooms.length > 0
+                                ? `Unit ${reservation.allocatedRooms
+                                    .map((r) => `#${r.roomNumber}`)
+                                    .join(", ")}`
+                                : "Unassigned"}
+                            </p>
+                          </td>
 
-                        <td className="px-3 py-4">
-                          <p className="font-medium text-gray-700">{reservation.room}</p>
+                          <td className="whitespace-nowrap px-4 py-4 text-gray-700">
+                            {formatShortDate(reservation.checkInDate)} →{" "}
+                            {formatShortDate(reservation.checkOutDate)}
+                          </td>
 
-                          <p className="mt-1 text-xs text-gray-400">
-                            Room {reservation.roomNumber}
-                          </p>
-                        </td>
+                          <td className="whitespace-nowrap px-4 py-4 font-semibold text-[#192B35]">
+                            {formatRupiah(reservation.totalAmount)}
+                          </td>
 
-                        <td className="whitespace-nowrap px-3 py-4 text-gray-600">
-                          {formatDate(reservation.checkIn)}
-                        </td>
+                          <td className="px-4 py-4">
+                            <span
+                              className={`inline-block whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold capitalize ${
+                                statusStyles[reservation.status]
+                              }`}
+                            >
+                              {reservation.status.replace("_", " ")}
+                            </span>
+                          </td>
 
-                        <td className="whitespace-nowrap px-3 py-4 text-gray-600">
-                          {formatDate(reservation.checkOut)}
-                        </td>
+                          <td className="px-4 py-4">
+                            <span
+                              className={`text-xs font-semibold capitalize ${
+                                reservation.payment?.status === "paid"
+                                  ? "text-[#35553A]"
+                                  : "text-[#9F3D31]"
+                              }`}
+                            >
+                              {reservation.payment?.status ?? "unpaid"}
+                            </span>
+                          </td>
 
-                        <td className="whitespace-nowrap px-3 py-4 text-gray-600">
-                          {reservation.guests} guests
-                        </td>
+                          <td className="px-4 py-4 text-center">
+                            <button
+                              type="button"
+                              onClick={() => openDetail(reservation)}
+                              className="min-h-[40px] rounded-lg border border-[#C6A46A] px-4 py-1.5 text-xs font-semibold text-[#785E33] transition hover:bg-[#C6A46A] hover:text-[#192B35]"
+                            >
+                              Manage
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
 
-                        <td className="px-3 py-4">
-                          <span
-                            className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyles[reservation.status]}`}
-                          >
-                            {reservation.status}
-                          </span>
-                        </td>
-
-                        <td className="px-3 py-4">
-                          <span
-                            className={`text-xs font-semibold ${
-                              reservation.payment === "Paid" ? "text-green-700" : "text-amber-700"
-                            }`}
-                          >
-                            {reservation.payment}
-                          </span>
-                        </td>
-
-                        <td className="px-3 py-4 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDetail(reservation)}
-                            className="rounded-lg border border-[#C6A46A] px-4 py-2 text-xs font-semibold text-[#A78348] transition hover:bg-[#C6A46A] hover:text-white"
-                          >
-                            Details
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-
-                    {filteredReservations.length === 0 && (
+                    {!loading && filteredReservations.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="px-6 py-12 text-center">
-                          <p className="font-medium text-gray-500">No reservations found.</p>
-
-                          <p className="mt-1 text-xs text-gray-400">
+                        <td colSpan={7} className="px-6 py-12 text-center">
+                          <p className="font-medium text-gray-600">No reservations found.</p>
+                          <p className="mt-1 text-xs text-gray-500">
                             Try changing your search keyword or filters.
                           </p>
                         </td>
@@ -524,305 +485,287 @@ export default function ReservationPage() {
                 </table>
               </div>
 
-              {/* FOOTER */}
-
               <div className="border-t border-gray-100 px-4 py-4 sm:px-6">
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-gray-600">
                   Showing {filteredReservations.length} of {total} reservations
                 </p>
               </div>
-            </section>
-          </div>
+            </div>
+          </section>
         </main>
+      </div>
 
-        {/* ======================================
-            DETAIL RESERVATION MODAL
-        ====================================== */}
-
-        {selectedReservation && (
+      {/* DETAIL RESERVATION MODAL */}
+      {selectedReservation && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/45 p-3 sm:p-5"
+          onClick={() => setSelectedId(null)}
+        >
           <div
-            className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-5"
-            onClick={() => setSelectedReservation(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rec-modal-title"
+            className="my-auto max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl"
+            onClick={(event) => event.stopPropagation()}
           >
-            <div
-              className="my-auto max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white shadow-xl sm:rounded-2xl"
-              onClick={(event) => event.stopPropagation()}
-            >
-              {/* MODAL HEADER */}
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-gray-100 bg-white p-4 sm:p-6">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-[#785E33] sm:text-xs">
+                  Reservation Management
+                </p>
+                <h2
+                  id="rec-modal-title"
+                  className="mt-1 font-heading text-xl font-semibold text-[#192B35] sm:text-2xl"
+                >
+                  {selectedReservation.reservationCode}
+                </h2>
+              </div>
 
-              <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-gray-100 bg-white p-4 sm:p-6">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-[#A78348] sm:text-xs">
-                    Reservation Detail
+              <button
+                type="button"
+                onClick={() => setSelectedId(null)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-2xl text-gray-500 hover:bg-gray-100"
+                aria-label="Close reservation details"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-5 p-4 sm:space-y-6 sm:p-6">
+              {modalFeedback && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-4 py-3 text-xs font-medium text-[#35553A]"
+                >
+                  {modalFeedback}
+                </div>
+              )}
+
+              {modalError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+                >
+                  {modalError}
+                </div>
+              )}
+
+              {/* GUEST & BOOKING INFO */}
+              <div className="grid grid-cols-1 gap-4 rounded-xl bg-[#FAF8F4] p-4 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs text-gray-500">Guest</p>
+                  <p className="mt-1 text-sm font-semibold text-[#192B35]">
+                    {selectedReservation.guestName}
                   </p>
-
-                  <h2 className="mt-1 font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
-                    Reservation Details
-                  </h2>
-
-                  <p className="mt-1 text-xs text-gray-500 sm:text-sm">
-                    {selectedReservation.code}
-                  </p>
+                  <p className="text-xs text-gray-600">{selectedReservation.guestEmail}</p>
+                  <p className="text-xs text-gray-600">{selectedReservation.guestPhone}</p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSelectedReservation(null)}
-                  className="shrink-0 rounded-lg px-3 py-2 text-xl text-gray-400 hover:bg-gray-100"
-                  aria-label="Close reservation details"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="space-y-5 p-4 sm:space-y-6 sm:p-6">
-                {/* INFORMASI RESERVASI */}
-
-                <section>
-                  <h3 className="mb-3 text-sm font-semibold text-[#192B35]">
-                    Reservation Information
-                  </h3>
-
-                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-[#FAF8F4] p-3 sm:gap-4 sm:p-4">
-                    <div className="min-w-0">
-                      <p className="text-xs text-gray-500">Reservation Code</p>
-
-                      <p className="mt-1 text-sm font-semibold text-[#192B35]">
-                        {selectedReservation.code}
-                      </p>
-                    </div>
-
-                    <div className="min-w-0">
-                      <p className="text-xs text-gray-500">Reservation Status</p>
-
-                      <span
-                        className={`mt-1 inline-block rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[selectedReservation.status]}`}
-                      >
-                        {selectedReservation.status}
-                      </span>
-                    </div>
-                  </div>
-                </section>
-
-                {/* INFORMASI TAMU */}
-
-                <section>
-                  <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Guest Information</h3>
-
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="min-w-0">
-                      <p className="text-xs text-gray-500">Guest Name</p>
-
-                      <p className="mt-1 text-sm font-medium text-gray-700">
-                        {selectedReservation.name}
-                      </p>
-                    </div>
-
-                    <div className="min-w-0">
-                      <p className="text-xs text-gray-500">Email</p>
-
-                      <p className="mt-1 break-all text-sm font-medium text-gray-700">
-                        {selectedReservation.email}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs text-gray-500">Number of Guests</p>
-
-                      <p className="mt-1 text-sm font-medium text-gray-700">
-                        {selectedReservation.guests} guests
-                      </p>
-                    </div>
-                  </div>
-                </section>
-
-                {/* INFORMASI KAMAR */}
-
-                <section>
-                  <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Room Information</h3>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="min-w-0">
-                      <p className="text-xs text-gray-500">Room Type</p>
-
-                      <p className="mt-1 text-sm font-medium text-gray-700">
-                        {selectedReservation.room}
-                      </p>
-                    </div>
-
-                    <div className="min-w-0">
-                      <p className="text-xs text-gray-500">Room Unit Number</p>
-
-                      <p className="mt-1 break-words text-sm font-medium text-gray-700">
-                        {selectedReservation.roomNumber}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs text-gray-500">Check-in</p>
-
-                      <p className="mt-1 text-sm font-medium text-gray-700">
-                        {formatDate(selectedReservation.checkIn)}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs text-gray-500">Check-out</p>
-
-                      <p className="mt-1 text-sm font-medium text-gray-700">
-                        {formatDate(selectedReservation.checkOut)}
-                      </p>
-                    </div>
-                  </div>
-                </section>
-
-                {/* ALOKASI UNIT KAMAR */}
-
-                <section>
-                  <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Room Allocation</h3>
-
-                  <div className="rounded-xl bg-[#FAF8F4] p-3 sm:p-4">
-                    <p className="mb-3 text-xs leading-5 text-gray-500">
-                      Select an available room unit for{" "}
-                      <span className="font-semibold text-[#192B35]">
-                        {selectedReservation.room}
-                      </span>
-                    </p>
-
-                    <select
-                      value={selectedRoom}
-                      onChange={(event) => {
-                        setSelectedRoom(event.target.value);
-                        setAllocationMessage("");
-                      }}
-                      disabled={["Cancelled", "Completed"].includes(selectedReservation.status)}
-                      className="h-11 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm outline-none focus:border-[#C6A46A] disabled:cursor-not-allowed disabled:bg-gray-100"
-                    >
-                      <option value="">Select Room Number</option>
-
-                      {availableRooms.map((unit) => (
-                        <option key={unit.number} value={unit.number}>
-                          {unit.number} - {unit.type}
-                        </option>
-                      ))}
-                    </select>
-
-                    {availableRooms.length === 0 && (
-                      <p className="mt-2 text-xs text-red-600">
-                        No available room units for the selected dates.
-                      </p>
-                    )}
-
-                    {selectedReservation.roomNumber !== "Not Allocated" && (
-                      <p className="mt-3 text-xs text-gray-500">
-                        Currently Allocated Room:{" "}
-                        <span className="font-semibold text-[#192B35]">
-                          {selectedReservation.roomNumber}
-                        </span>
-                      </p>
-                    )}
-
-                    {allocationMessage && (
-                      <p
-                        className={`mt-3 text-xs font-medium sm:text-sm ${
-                          allocationMessage.includes("successfully")
-                            ? "text-green-700"
-                            : "text-red-600"
-                        }`}
-                      >
-                        {allocationMessage}
-                      </p>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={handleConfirmAllocation}
-                      disabled={
-                        !selectedRoom ||
-                        ["Cancelled", "Completed"].includes(selectedReservation.status)
-                      }
-                      className="mt-4 w-full rounded-lg bg-[#192B35] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#34464E] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      Confirm Room Allocation
-                    </button>
-                  </div>
-                </section>
-
-                {/* INFORMASI PEMBAYARAN */}
-
-                <section>
-                  <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Payment Information</h3>
-
-                  <p
-                    className={`text-sm font-semibold ${
-                      selectedReservation.payment === "Paid" ? "text-green-700" : "text-amber-700"
+                <div>
+                  <p className="text-xs text-gray-500">Stay &amp; Status</p>
+                  <p className="mt-1 text-sm font-semibold text-[#192B35]">
+                    {selectedReservation.roomTypeName} ({selectedReservation.nights} nights)
+                  </p>
+                  <p className="text-xs text-gray-600">
+                    {formatShortDate(selectedReservation.checkInDate)} →{" "}
+                    {formatShortDate(selectedReservation.checkOutDate)}
+                  </p>
+                  <span
+                    className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-semibold capitalize ${
+                      statusStyles[selectedReservation.status]
                     }`}
                   >
-                    {selectedReservation.payment}
-                  </p>
-                </section>
+                    {selectedReservation.status.replace("_", " ")}
+                  </span>
+                </div>
+              </div>
 
-                {/* RIWAYAT KUNJUNGAN */}
+              {/* RESERVATION WORKFLOW ACTIONS */}
+              <div className="flex flex-wrap gap-2">
+                {selectedReservation.status === "pending" && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={handleConfirmReservation}
+                    className="min-h-[44px] rounded-xl bg-[#192B35] px-4 text-xs font-semibold text-[#E5CC9F] transition hover:bg-[#2a424f] disabled:opacity-50"
+                  >
+                    Confirm Reservation
+                  </button>
+                )}
 
-                <section>
-                  <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Guest Visit History</h3>
-
-                  {selectedVisitHistory.length > 0 ? (
-                    <div className="overflow-x-auto rounded-xl border border-gray-100">
-                      <table className="w-full min-w-[480px] text-left text-sm">
-                        <thead className="bg-[#FAF8F4] text-xs text-gray-500">
-                          <tr>
-                            <th className="px-4 py-3">Date</th>
-                            <th className="px-4 py-3">Room Type</th>
-                            <th className="px-4 py-3">Duration</th>
-                            <th className="px-4 py-3">Status</th>
-                          </tr>
-                        </thead>
-
-                        <tbody className="divide-y divide-gray-100">
-                          {selectedVisitHistory.map((history, index) => (
-                            <tr key={index}>
-                              <td className="whitespace-nowrap px-4 py-3 text-gray-600">
-                                {formatDate(history.date)}
-                              </td>
-
-                              <td className="px-4 py-3 text-gray-700">{history.room}</td>
-
-                              <td className="px-4 py-3 text-gray-600">{history.duration}</td>
-
-                              <td className="px-4 py-3">
-                                <span className="whitespace-nowrap rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-                                  {history.status}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                {(selectedReservation.status === "pending" ||
+                  selectedReservation.status === "confirmed") &&
+                  (!confirmCancel ? (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => setConfirmCancel(true)}
+                      className="min-h-[44px] rounded-xl border border-[#E2B5AF] bg-[#FDF4F3] px-4 text-xs font-semibold text-[#9F3D31] hover:bg-[#F9E3E0]"
+                    >
+                      Cancel Booking
+                    </button>
                   ) : (
-                    <div className="rounded-xl border border-dashed border-gray-200 p-5 text-center">
-                      <p className="text-xs text-gray-500 sm:text-sm">No previous visit history.</p>
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2B5AF] bg-[#FDF4F3] px-3 py-2">
+                      <span className="text-xs font-semibold text-[#9F3D31]">Confirm cancel?</span>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={handleCancelReservation}
+                        className="min-h-[36px] rounded-lg bg-[#9F3D31] px-3 text-xs font-semibold text-white"
+                      >
+                        Yes, Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancel(false)}
+                        className="min-h-[36px] rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ))}
+              </div>
+
+              {/* ROOM ALLOCATION */}
+              <section>
+                <h3 className="mb-2 text-sm font-semibold text-[#192B35]">Room Allocation</h3>
+
+                <div className="rounded-xl bg-[#FAF8F4] p-4">
+                  {selectedReservation.allocatedRooms.length > 0 && (
+                    <div className="mb-3 space-y-2">
+                      {selectedReservation.allocatedRooms.map((alloc) => (
+                        <div
+                          key={alloc.allocationId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2D8C8] bg-white px-3 py-2 text-xs"
+                        >
+                          <span>
+                            Allocated Unit: <strong>#{alloc.roomNumber}</strong> (Floor{" "}
+                            {alloc.floor}
+                            {" · "}
+                            Housekeeping:{" "}
+                            <strong className="capitalize">{alloc.housekeepingStatus}</strong>)
+                          </span>
+                          {(selectedReservation.status === "pending" ||
+                            selectedReservation.status === "confirmed") && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => handleReleaseRoom(alloc.allocationId)}
+                              className="rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-[#9F3D31] hover:bg-red-50"
+                            >
+                              Release
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
-                </section>
-              </div>
 
-              {/* MODAL FOOTER */}
+                  {(selectedReservation.status === "pending" ||
+                    selectedReservation.status === "confirmed") && (
+                    <div className="space-y-3">
+                      <SelectDropdown
+                        value={selectedRoomId}
+                        onChange={setSelectedRoomId}
+                        options={roomOptions}
+                        disabled={loadingRooms || roomOptions.length === 0}
+                        placeholder={
+                          loadingRooms
+                            ? "Checking available units..."
+                            : roomOptions.length === 0
+                              ? "No available room units"
+                              : "Select physical room"
+                        }
+                        ariaLabel="Select physical room unit"
+                      />
 
-              <div className="flex justify-end border-t border-gray-100 bg-white p-4 sm:p-5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedReservation(null)}
-                  className="rounded-lg bg-[#192B35] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#34464E]"
-                >
-                  Close
-                </button>
-              </div>
+                      <button
+                        type="button"
+                        disabled={actionBusy || !selectedRoomId}
+                        onClick={handleAllocateRoom}
+                        className="min-h-[44px] w-full rounded-xl bg-[#192B35] px-4 text-xs font-semibold text-white transition hover:bg-[#34464E] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {actionBusy ? "Processing..." : "Allocate Selected Room"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* PAYMENT VERIFICATION */}
+              <section className="rounded-xl border border-[#E2D8C8] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#192B35]">Payment Verification</h3>
+                    <p className="mt-1 text-xs text-gray-600">
+                      Total: <strong>{formatRupiah(selectedReservation.totalAmount)}</strong> ·{" "}
+                      Method:{" "}
+                      <span className="capitalize">
+                        {selectedReservation.payment?.method?.replace("_", " ") ?? "Pending"}
+                      </span>
+                    </p>
+                    {selectedReservation.payment?.notes && (
+                      <p className="mt-1 text-xs text-gray-500">
+                        Reference: {selectedReservation.payment.notes}
+                      </p>
+                    )}
+                  </div>
+
+                  {selectedReservation.payment && (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={handleTogglePayment}
+                      className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition ${
+                        selectedReservation.payment.status === "paid"
+                          ? "border border-[#E2D8C8] bg-[#FAF7F1] text-[#192B35] hover:bg-[#F3DAD5] hover:text-[#9F3D31]"
+                          : "bg-[#C6A46A] text-[#192B35] hover:bg-[#D5B77F]"
+                      }`}
+                    >
+                      {selectedReservation.payment.status === "paid"
+                        ? "Paid (Revert to Unpaid)"
+                        : "Verify & Mark as Paid"}
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* VISIT HISTORY */}
+              <section>
+                <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Guest Visit History</h3>
+                {selectedVisitHistory.length > 0 ? (
+                  <div className="overflow-x-auto rounded-xl border border-gray-100">
+                    <table className="w-full min-w-[440px] text-left text-xs">
+                      <thead className="bg-[#FAF8F4] text-gray-600">
+                        <tr>
+                          <th className="px-4 py-2.5">Dates</th>
+                          <th className="px-4 py-2.5">Room Type</th>
+                          <th className="px-4 py-2.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {selectedVisitHistory.map((history) => (
+                          <tr key={history.id}>
+                            <td className="whitespace-nowrap px-4 py-2.5 text-gray-600">
+                              {formatShortDate(history.checkInDate)}
+                            </td>
+                            <td className="px-4 py-2.5 text-gray-800">{history.roomTypeName}</td>
+                            <td className="px-4 py-2.5 capitalize">{history.status}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">
+                    No previous visits recorded for this guest.
+                  </p>
+                )}
+              </section>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

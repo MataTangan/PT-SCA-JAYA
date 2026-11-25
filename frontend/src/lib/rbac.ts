@@ -1,6 +1,7 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { getSupabaseClient, isSupabaseConfigured } from "./supabaseClient";
 
 export const ROLE_SLUGS = [
   "user",
@@ -23,9 +24,12 @@ export const PORTAL_ALLOWED_ROLES: Record<DashboardPortal, readonly RoleSlug[]> 
 };
 
 export interface AuthSession {
+  id?: string;
   email: string;
   name: string;
+  phone?: string | null;
   role: RoleSlug;
+  mode?: "supabase" | "demo";
 }
 
 export interface SeededRoleAccount {
@@ -94,9 +98,31 @@ export const SEEDED_ROLE_ACCOUNTS: readonly SeededRoleAccount[] = [
   },
 ];
 
-const EXTRA_SEEDED_EMAILS: Record<string, { name: string; role: RoleSlug }> = {
-  "guest2@hotel-sca.test": { name: "Budi Santoso", role: "guest" },
-  "guest3@hotel-sca.test": { name: "Citra Maharani", role: "guest" },
+const SEEDED_USER_IDS: Record<string, string> = {
+  "guest1@hotel-sca.test": "11111111-1111-4111-8111-111111111101",
+  "guest2@hotel-sca.test": "11111111-1111-4111-8111-111111111102",
+  "guest3@hotel-sca.test": "11111111-1111-4111-8111-111111111103",
+  "user@hotel-sca.test": "11111111-1111-4111-8111-111111111104",
+  "receptionist@hotel-sca.test": "22222222-2222-4222-8222-222222222201",
+  "housekeeping@hotel-sca.test": "22222222-2222-4222-8222-222222222202",
+  "admin@hotel-sca.test": "22222222-2222-4222-8222-222222222203",
+  "superadmin@hotel-sca.test": "22222222-2222-4222-8222-222222222204",
+};
+
+const EXTRA_SEEDED_EMAILS: Record<string, { name: string; role: RoleSlug; phone: string }> = {
+  "guest2@hotel-sca.test": { name: "Bima Pratama", role: "guest", phone: "081200000002" },
+  "guest3@hotel-sca.test": { name: "Citra Maharani", role: "guest", phone: "081200000003" },
+};
+
+const SEEDED_PHONES: Record<string, string> = {
+  "guest1@hotel-sca.test": "081200000001",
+  "guest2@hotel-sca.test": "081200000002",
+  "guest3@hotel-sca.test": "081200000003",
+  "user@hotel-sca.test": "081200000004",
+  "receptionist@hotel-sca.test": "081200000010",
+  "housekeeping@hotel-sca.test": "081200000011",
+  "admin@hotel-sca.test": "081200000012",
+  "superadmin@hotel-sca.test": "081200000013",
 };
 
 const STORAGE_KEY = "sca_jaya_auth_session";
@@ -104,6 +130,7 @@ const AUTH_EVENT = "sca-auth-session-change";
 
 let cachedRaw: string | null | undefined;
 let cachedParsed: AuthSession | null = null;
+let supabaseListenerBound = false;
 
 export function isValidRoleSlug(value: string | null | undefined): value is RoleSlug {
   return typeof value === "string" && (ROLE_SLUGS as readonly string[]).includes(value);
@@ -190,15 +217,27 @@ export function canDeleteResources(role: RoleSlug | string | null | undefined): 
 
 export function findSeededAccountByEmail(
   email: string,
-): { email: string; name: string; role: RoleSlug } | null {
+): { id: string; email: string; name: string; phone: string; role: RoleSlug } | null {
   const normalized = email.trim().toLowerCase();
   const direct = SEEDED_ROLE_ACCOUNTS.find((account) => account.email === normalized);
   if (direct) {
-    return { email: direct.email, name: direct.accountName, role: direct.role };
+    return {
+      id: SEEDED_USER_IDS[direct.email] ?? direct.email,
+      email: direct.email,
+      name: direct.accountName,
+      phone: SEEDED_PHONES[direct.email] ?? "",
+      role: direct.role,
+    };
   }
   const extra = EXTRA_SEEDED_EMAILS[normalized];
   if (extra) {
-    return { email: normalized, name: extra.name, role: extra.role };
+    return {
+      id: SEEDED_USER_IDS[normalized] ?? normalized,
+      email: normalized,
+      name: extra.name,
+      phone: extra.phone,
+      role: extra.role,
+    };
   }
   return null;
 }
@@ -223,7 +262,14 @@ export function getAuthSession(): AuthSession | null {
       typeof parsed?.name === "string" &&
       isValidRoleSlug(parsed?.role)
     ) {
-      cachedParsed = { email: parsed.email, name: parsed.name, role: parsed.role };
+      cachedParsed = {
+        id: typeof parsed.id === "string" ? parsed.id : undefined,
+        email: parsed.email,
+        name: parsed.name,
+        phone: typeof parsed.phone === "string" || parsed.phone === null ? parsed.phone : undefined,
+        role: parsed.role,
+        mode: parsed.mode === "supabase" || parsed.mode === "demo" ? parsed.mode : undefined,
+      };
       return cachedParsed;
     }
     cachedParsed = null;
@@ -256,6 +302,55 @@ export function clearAuthSession(): void {
   window.dispatchEvent(new Event(AUTH_EVENT));
 }
 
+export async function fetchSupabaseProfileSession(userId: string): Promise<AuthSession | null> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return null;
+  }
+
+  const { data: profile, error } = await client
+    .from("profiles")
+    .select("id, email, full_name, phone, is_active, role:roles(slug)")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error || !profile) {
+    return null;
+  }
+
+  const rawRole = Array.isArray(profile.role) ? profile.role[0] : profile.role;
+  const slug =
+    rawRole && typeof rawRole === "object" && "slug" in rawRole ? String(rawRole.slug) : "user";
+  const role: RoleSlug = isValidRoleSlug(slug) ? slug : "user";
+
+  if (profile.is_active === false) {
+    return null;
+  }
+
+  const session: AuthSession = {
+    id: String(profile.id),
+    email: String(profile.email),
+    name: String(profile.full_name || "Customer"),
+    phone: typeof profile.phone === "string" ? profile.phone : null,
+    role,
+    mode: "supabase",
+  };
+  setAuthSession(session);
+  return session;
+}
+
+export async function signOutEverywhere(): Promise<void> {
+  const client = getSupabaseClient();
+  if (client) {
+    try {
+      await client.auth.signOut();
+    } catch {
+      // Clear local session regardless of network failure
+    }
+  }
+  clearAuthSession();
+}
+
 function subscribeAuthSession(callback: () => void): () => void {
   if (typeof window === "undefined") {
     return () => {};
@@ -281,15 +376,45 @@ export function useAuthSession(): {
   session: AuthSession | null;
   hydrated: boolean;
 } {
-  const session = useSyncExternalStore(
-    subscribeAuthSession,
-    getAuthSession,
-    getServerSnapshot,
-  );
+  const session = useSyncExternalStore(subscribeAuthSession, getAuthSession, getServerSnapshot);
   const hydrated = useSyncExternalStore(
     subscribeAuthSession,
     () => true,
     () => false,
   );
+
+  useEffect(() => {
+    if (!isSupabaseConfigured() || supabaseListenerBound) {
+      return;
+    }
+    const client = getSupabaseClient();
+    if (!client) {
+      return;
+    }
+    supabaseListenerBound = true;
+
+    void client.auth.getUser().then(({ data }) => {
+      if (data.user) {
+        void fetchSupabaseProfileSession(data.user.id);
+      } else {
+        const current = getAuthSession();
+        if (current?.mode === "supabase") {
+          clearAuthSession();
+        }
+      }
+    });
+
+    client.auth.onAuthStateChange((_event, nextSession) => {
+      if (nextSession?.user) {
+        void fetchSupabaseProfileSession(nextSession.user.id);
+      } else {
+        const current = getAuthSession();
+        if (current?.mode === "supabase") {
+          clearAuthSession();
+        }
+      }
+    });
+  }, []);
+
   return { session, hydrated };
 }

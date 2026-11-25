@@ -1,321 +1,401 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import SelectDropdown from "@/components/ui/SelectDropdown";
+import {
+  deleteRoomType,
+  deleteRoomUnit,
+  formatRupiah,
+  listRoomTypes,
+  listRooms,
+  saveRoomTypeAndRate,
+  saveRoomUnit,
+  useHotelRefreshSignal,
+  type HousekeepingStatus,
+  type OccupancyStatus,
+  type RoomTypeItem,
+  type RoomUnitItem,
+} from "@/lib/hotelService";
 import { canDeleteResources, canOverrideSystemPricing, useAuthSession } from "@/lib/rbac";
 
-type RoomStatus = "Available" | "Occupied" | "Reserved" | "Maintenance";
 type ActiveTab = "unit" | "type";
+type RoomFilterValue = "all" | "available" | "occupied" | "reserved" | "inactive";
 
-type Room = {
-  id: number;
-  number: string;
-  type: string;
-  floor: string;
-  status: RoomStatus;
-};
-
-type RoomType = {
-  id: number;
-  name: string;
-  description: string;
-  capacity: number;
-  facilities: string;
-  price: number;
-};
-
-const initialRooms: Room[] = [
-  { id: 1, number: "S-101", type: "Superior", floor: "1", status: "Available" },
-  { id: 2, number: "S-102", type: "Superior", floor: "1", status: "Occupied" },
-  { id: 3, number: "S-103", type: "Superior", floor: "1", status: "Available" },
-  { id: 4, number: "S-104", type: "Superior", floor: "1", status: "Maintenance" },
-  { id: 5, number: "S-105", type: "Superior", floor: "1", status: "Reserved" },
-  { id: 6, number: "D-201", type: "Deluxe", floor: "2", status: "Occupied" },
-  { id: 7, number: "D-202", type: "Deluxe", floor: "2", status: "Available" },
-  { id: 8, number: "D-203", type: "Deluxe", floor: "2", status: "Available" },
-  { id: 9, number: "D-204", type: "Deluxe", floor: "2", status: "Reserved" },
-  { id: 10, number: "SU-301", type: "Suite", floor: "3", status: "Occupied" },
-  { id: 11, number: "SU-302", type: "Suite", floor: "3", status: "Available" },
+const FILTER_STATUS_OPTIONS = [
+  { value: "all", label: "All Statuses" },
+  { value: "available", label: "Available" },
+  { value: "occupied", label: "Occupied" },
+  { value: "reserved", label: "Reserved" },
+  { value: "inactive", label: "Maintenance / Inactive" },
 ];
 
-const initialRoomTypes: RoomType[] = [
-  {
-    id: 1,
-    name: "Superior",
-    description: "A comfortable room for everyday stays.",
-    capacity: 2,
-    facilities: "Wi-Fi, AC, TV, bathroom",
-    price: 450000,
-  },
-  {
-    id: 2,
-    name: "Deluxe",
-    description: "A more spacious room with additional facilities.",
-    capacity: 2,
-    facilities: "Wi-Fi, AC, TV, work desk, bathroom",
-    price: 650000,
-  },
-  {
-    id: 3,
-    name: "Suite",
-    description: "A spacious room for a more comfortable stay.",
-    capacity: 3,
-    facilities: "Wi-Fi, AC, TV, sitting area, bathroom",
-    price: 950000,
-  },
+const ROOM_STATUS_FORM_OPTIONS = [
+  { value: "available", label: "Available" },
+  { value: "occupied", label: "Occupied" },
+  { value: "reserved", label: "Reserved" },
+  { value: "inactive", label: "Maintenance / Inactive" },
 ];
 
-const statusStyles: Record<RoomStatus, string> = {
-  Available: "bg-[#E7EEE5] text-[#587052]",
-  Occupied: "bg-[#E5E9EC] text-[#192B35]",
-  Reserved: "bg-[#F4EBD9] text-[#9A763D]",
-  Maintenance: "bg-[#F3E2DF] text-[#A15F55]",
-};
+const HOUSEKEEPING_OPTIONS = [
+  { value: "clean", label: "Clean" },
+  { value: "cleaning", label: "Cleaning" },
+  { value: "dirty", label: "Dirty" },
+];
 
-const formatRupiah = (value: number) =>
-  new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0,
-  }).format(value);
+const FLOOR_OPTIONS = [
+  { value: "1", label: "Floor 1" },
+  { value: "2", label: "Floor 2" },
+  { value: "3", label: "Floor 3" },
+  { value: "4", label: "Floor 4" },
+];
+
+function getRoomDisplayStatus(room: RoomUnitItem): { label: string; style: string } {
+  if (!room.isActive) {
+    return { label: "Maintenance", style: "bg-[#F3E2DF] text-[#8F4339]" };
+  }
+  switch (room.occupancyStatus) {
+    case "available":
+      return { label: "Available", style: "bg-[#E7EEE5] text-[#35553A]" };
+    case "occupied":
+      return { label: "Occupied", style: "bg-[#E5E9EC] text-[#192B35]" };
+    case "reserved":
+      return { label: "Reserved", style: "bg-[#F4EBD9] text-[#785E33]" };
+  }
+}
+
+function getHousekeepingBadge(status: HousekeepingStatus): { label: string; style: string } {
+  switch (status) {
+    case "clean":
+      return { label: "Clean", style: "bg-[#E7EEE5] text-[#35553A]" };
+    case "cleaning":
+      return { label: "Cleaning", style: "bg-[#F4EBD9] text-[#785E33]" };
+    case "dirty":
+      return { label: "Dirty", style: "bg-[#F3E2DF] text-[#8F4339]" };
+  }
+}
 
 export default function AdminRoomsPage() {
   const { session } = useAuthSession();
+  const refreshSignal = useHotelRefreshSignal();
   const canDelete = canDeleteResources(session?.role);
   const canOverridePricing = canOverrideSystemPricing(session?.role);
 
-  const [rooms, setRooms] = useState<Room[]>(initialRooms);
-  const [roomTypes, setRoomTypes] = useState<RoomType[]>(initialRoomTypes);
+  const [rooms, setRooms] = useState<RoomUnitItem[]>([]);
+  const [roomTypes, setRoomTypes] = useState<RoomTypeItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("unit");
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("All");
+  const [filterStatus, setFilterStatus] = useState<RoomFilterValue>("all");
+
+  const [feedback, setFeedback] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [modalError, setModalError] = useState("");
+
+  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [confirmDeleteTypeId, setConfirmDeleteTypeId] = useState<string | null>(null);
 
   const [showRoomModal, setShowRoomModal] = useState(false);
-  const [editingRoom, setEditingRoom] = useState<Room | null>(null);
-
+  const [editingRoom, setEditingRoom] = useState<RoomUnitItem | null>(null);
   const [roomForm, setRoomForm] = useState({
-    number: "",
-    type: "Superior",
+    roomNumber: "",
+    roomTypeId: "",
     floor: "1",
-    status: "Available" as RoomStatus,
+    status: "available" as RoomFilterValue,
+    housekeepingStatus: "clean" as HousekeepingStatus,
+    notes: "",
   });
 
   const [showTypeModal, setShowTypeModal] = useState(false);
-  const [editingType, setEditingType] = useState<RoomType | null>(null);
-
+  const [editingType, setEditingType] = useState<RoomTypeItem | null>(null);
   const [typeForm, setTypeForm] = useState({
     name: "",
     description: "",
     capacity: "2",
+    sizeSqm: "24",
+    bedType: "Queen Bed",
     facilities: "",
-    price: "",
+    ratePerNight: "",
   });
 
-  // Room unit search
+  useEffect(() => {
+    let cancelled = false;
+
+    Promise.all([listRooms(), listRoomTypes(false)])
+      .then(([roomRows, typeRows]) => {
+        if (cancelled) return;
+        setRooms(roomRows);
+        setRoomTypes(typeRows);
+        setErrorMsg("");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Unable to load room inventory.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSignal]);
+
+  useEffect(() => {
+    if (!showRoomModal && !showTypeModal) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setShowRoomModal(false);
+        setShowTypeModal(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showRoomModal, showTypeModal]);
+
+  async function refreshInventory() {
+    const [roomRows, typeRows] = await Promise.all([listRooms(), listRoomTypes(false)]);
+    setRooms(roomRows);
+    setRoomTypes(typeRows);
+  }
+
   const filteredRooms = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
     return rooms.filter((room) => {
-      const keyword = search.toLowerCase();
-
       const matchesSearch =
-        room.number.toLowerCase().includes(keyword) || room.type.toLowerCase().includes(keyword);
+        !keyword ||
+        room.roomNumber.toLowerCase().includes(keyword) ||
+        room.roomTypeName.toLowerCase().includes(keyword) ||
+        (room.notes ?? "").toLowerCase().includes(keyword);
 
-      const matchesStatus = filterStatus === "All" || room.status === filterStatus;
+      const matchesStatus =
+        filterStatus === "all"
+          ? true
+          : filterStatus === "inactive"
+            ? !room.isActive
+            : room.isActive && room.occupancyStatus === filterStatus;
 
       return matchesSearch && matchesStatus;
     });
   }, [rooms, search, filterStatus]);
 
-  // Room type search
   const filteredTypes = useMemo(() => {
-    const keyword = search.toLowerCase();
-
+    const keyword = search.trim().toLowerCase();
     return roomTypes.filter(
       (type) =>
+        !keyword ||
         type.name.toLowerCase().includes(keyword) ||
-        type.description.toLowerCase().includes(keyword),
+        type.description.toLowerCase().includes(keyword) ||
+        type.facilities.join(" ").toLowerCase().includes(keyword),
     );
   }, [roomTypes, search]);
 
-  // Room summary
   const totalRooms = rooms.length;
-  const availableRooms = rooms.filter((room) => room.status === "Available").length;
-  const occupiedRooms = rooms.filter((room) => room.status === "Occupied").length;
-  const maintenanceRooms = rooms.filter((room) => room.status === "Maintenance").length;
+  const availableRooms = rooms.filter(
+    (r) => r.isActive && r.occupancyStatus === "available",
+  ).length;
+  const occupiedRooms = rooms.filter((r) => r.isActive && r.occupancyStatus === "occupied").length;
+  const maintenanceRooms = rooms.filter((r) => !r.isActive).length;
 
-  // Add room unit
+  const roomTypeOptions = useMemo(
+    () => roomTypes.map((rt) => ({ value: rt.id, label: rt.name })),
+    [roomTypes],
+  );
+
   function openAddRoom() {
     setEditingRoom(null);
+    setModalError("");
     setRoomForm({
-      number: "",
-      type: roomTypes[0]?.name || "",
+      roomNumber: "",
+      roomTypeId: roomTypes[0]?.id ?? "",
       floor: "1",
-      status: "Available",
+      status: "available",
+      housekeepingStatus: "clean",
+      notes: "",
     });
     setShowRoomModal(true);
   }
 
-  // Edit room unit
-  function openEditRoom(room: Room) {
+  function openEditRoom(room: RoomUnitItem) {
     setEditingRoom(room);
+    setModalError("");
     setRoomForm({
-      number: room.number,
-      type: room.type,
-      floor: room.floor,
-      status: room.status,
+      roomNumber: room.roomNumber,
+      roomTypeId: room.roomTypeId,
+      floor: String(room.floor),
+      status: room.isActive ? room.occupancyStatus : "inactive",
+      housekeepingStatus: room.housekeepingStatus,
+      notes: room.notes ?? "",
     });
     setShowRoomModal(true);
   }
 
-  function handleDeleteRoom(room: Room) {
+  async function handleDeleteRoom(room: RoomUnitItem) {
     if (!canDelete) return;
-    setRooms((current) => current.filter((item) => item.id !== room.id));
+    setErrorMsg("");
+    setFeedback("");
+    try {
+      await deleteRoomUnit(room.id);
+      await refreshInventory();
+      setConfirmDeleteRoomId(null);
+      setFeedback(`Room unit ${room.roomNumber} deleted.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to delete room unit.");
+    }
   }
 
-  // Save room unit
-  function handleRoomSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleRoomSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setModalError("");
+    setFeedback("");
 
-    const roomNumber = roomForm.number.trim();
-
+    const roomNumber = roomForm.roomNumber.trim();
     if (!roomNumber) {
-      alert("Room number is required.");
+      setModalError("Room number is required.");
+      return;
+    }
+    if (!roomForm.roomTypeId) {
+      setModalError("Please select a room type.");
       return;
     }
 
-    const duplicate = rooms.some(
-      (room) =>
-        room.number.toLowerCase() === roomNumber.toLowerCase() && room.id !== editingRoom?.id,
-    );
+    const isActive = roomForm.status !== "inactive";
+    const occupancyStatus: OccupancyStatus = isActive
+      ? (roomForm.status as OccupancyStatus)
+      : "available";
 
-    if (duplicate) {
-      alert("This room number is already in use.");
-      return;
-    }
-
-    if (editingRoom) {
-      setRooms((current) =>
-        current.map((room) =>
-          room.id === editingRoom.id ? { ...room, ...roomForm, number: roomNumber } : room,
-        ),
+    setSubmitting(true);
+    try {
+      await saveRoomUnit({
+        id: editingRoom?.id,
+        roomNumber,
+        roomTypeId: roomForm.roomTypeId,
+        floor: Number(roomForm.floor) || 1,
+        occupancyStatus,
+        housekeepingStatus: roomForm.housekeepingStatus,
+        isActive,
+        notes: roomForm.notes.trim() || null,
+      });
+      await refreshInventory();
+      setShowRoomModal(false);
+      setFeedback(
+        editingRoom
+          ? `Room unit ${roomNumber} updated.`
+          : `Room unit ${roomNumber} added to inventory.`,
       );
-    } else {
-      setRooms((current) => [
-        ...current,
-        {
-          id: Math.max(0, ...current.map((room) => room.id)) + 1,
-          ...roomForm,
-          number: roomNumber,
-        },
-      ]);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Unable to save room unit.");
+    } finally {
+      setSubmitting(false);
     }
-
-    setShowRoomModal(false);
   }
 
-  // Add room type
   function openAddType() {
     setEditingType(null);
+    setModalError("");
     setTypeForm({
       name: "",
       description: "",
       capacity: "2",
+      sizeSqm: "24",
+      bedType: "Queen Bed",
       facilities: "",
-      price: "",
+      ratePerNight: "",
     });
     setShowTypeModal(true);
   }
 
-  // Edit room type
-  function openEditType(type: RoomType) {
+  function openEditType(type: RoomTypeItem) {
     setEditingType(type);
+    setModalError("");
     setTypeForm({
       name: type.name,
       description: type.description,
       capacity: String(type.capacity),
-      facilities: type.facilities,
-      price: String(type.price),
+      sizeSqm: String(type.sizeSqm),
+      bedType: type.bedType,
+      facilities: type.facilities.join(", "),
+      ratePerNight: String(type.ratePerNight),
     });
     setShowTypeModal(true);
   }
 
-  function handleDeleteType(type: RoomType) {
+  async function handleDeleteType(type: RoomTypeItem) {
     if (!canDelete) return;
-    setRoomTypes((current) => current.filter((item) => item.id !== type.id));
+    setErrorMsg("");
+    setFeedback("");
+    try {
+      await deleteRoomType(type.id);
+      await refreshInventory();
+      setConfirmDeleteTypeId(null);
+      setFeedback(`Room type ${type.name} deleted.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to delete room type.");
+    }
   }
 
-  // Save room type
-  function handleTypeSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleTypeSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setModalError("");
+    setFeedback("");
 
     const name = typeForm.name.trim();
-    const price = Number(typeForm.price);
+    const description = typeForm.description.trim();
+    const ratePerNight = Number(typeForm.ratePerNight);
     const capacity = Number(typeForm.capacity);
+    const sizeSqm = Number(typeForm.sizeSqm);
+    const bedType = typeForm.bedType.trim();
+    const facilities = typeForm.facilities
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
 
-    if (!name || !typeForm.description.trim() || !typeForm.facilities.trim()) {
-      alert("All room type information is required.");
+    if (!name || !description || facilities.length === 0) {
+      setModalError("Name, description, and at least one facility are required.");
       return;
     }
-
-    if (!Number.isInteger(price) || price <= 0) {
-      alert("Room rate must be a number greater than 0.");
+    if (!Number.isFinite(ratePerNight) || ratePerNight <= 0) {
+      setModalError("Room rate must be greater than 0.");
       return;
     }
-
     if (!Number.isInteger(capacity) || capacity < 1) {
-      alert("Room capacity must be at least 1 person.");
+      setModalError("Room capacity must be at least 1 guest.");
+      return;
+    }
+    if (!Number.isFinite(sizeSqm) || sizeSqm < 1) {
+      setModalError("Room size must be at least 1 sqm.");
       return;
     }
 
-    const duplicate = roomTypes.some(
-      (type) => type.name.toLowerCase() === name.toLowerCase() && type.id !== editingType?.id,
-    );
-
-    if (duplicate) {
-      alert("This room type name is already in use.");
-      return;
-    }
-
-    if (editingType) {
-      const oldName = editingType.name;
-
-      setRoomTypes((current) =>
-        current.map((type) =>
-          type.id === editingType.id
-            ? {
-                ...type,
-                name,
-                description: typeForm.description.trim(),
-                capacity,
-                facilities: typeForm.facilities.trim(),
-                price,
-              }
-            : type,
-        ),
+    setSubmitting(true);
+    try {
+      await saveRoomTypeAndRate({
+        id: editingType?.id,
+        name,
+        description,
+        capacity,
+        sizeSqm,
+        bedType: bedType || "Queen Bed",
+        ratePerNight,
+        facilities,
+      });
+      await refreshInventory();
+      setShowTypeModal(false);
+      setFeedback(
+        editingType ? `Room type ${name} and nightly rate updated.` : `Room type ${name} added.`,
       );
-
-      if (oldName !== name) {
-        setRooms((current) =>
-          current.map((room) => (room.type === oldName ? { ...room, type: name } : room)),
-        );
-      }
-    } else {
-      setRoomTypes((current) => [
-        ...current,
-        {
-          id: Math.max(0, ...current.map((type) => type.id)) + 1,
-          name,
-          description: typeForm.description.trim(),
-          capacity,
-          facilities: typeForm.facilities.trim(),
-          price,
-        },
-      ]);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Unable to save room type.");
+    } finally {
+      setSubmitting(false);
     }
-
-    setShowTypeModal(false);
   }
 
   return (
@@ -331,21 +411,47 @@ export default function AdminRoomsPage() {
             <h1 className="font-heading text-2xl font-semibold text-[#192B35] sm:text-3xl">
               Room Management
             </h1>
-            <p className="mt-1 text-[13px] text-gray-500">
-              Room types, units, facilities, status, and rates.
+            <p className="mt-1 text-[13px] text-[#615A50]">
+              Room types, physical units, facilities, status, and nightly rates.
               {canOverridePricing
                 ? " Super Admin privileges active: system pricing overrides and deletion enabled."
                 : ""}
             </p>
           </section>
 
+          {feedback && (
+            <div
+              role="status"
+              className="mb-5 rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-4 py-3 text-xs font-medium text-[#35553A]"
+            >
+              {feedback}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mb-5 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-4 py-3 text-xs font-medium text-[#8F4339]"
+            >
+              {errorMsg}
+            </div>
+          )}
+
           {/* Room Summary */}
           <section className="mb-7 grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
-              { label: "Total Room Units", value: totalRooms, color: "#C6A46A" },
-              { label: "Available Rooms", value: availableRooms, color: "#A5B1A0" },
-              { label: "Occupied Rooms", value: occupiedRooms, color: "#192B35" },
-              { label: "Under Maintenance", value: maintenanceRooms, color: "#C58A80" },
+              { label: "Total Room Units", value: loading ? "..." : totalRooms, color: "#C6A46A" },
+              {
+                label: "Available Rooms",
+                value: loading ? "..." : availableRooms,
+                color: "#A5B1A0",
+              },
+              { label: "Occupied Rooms", value: loading ? "..." : occupiedRooms, color: "#192B35" },
+              {
+                label: "Maintenance / Inactive",
+                value: loading ? "..." : maintenanceRooms,
+                color: "#C58A80",
+              },
             ].map((item) => (
               <div
                 key={item.label}
@@ -353,7 +459,7 @@ export default function AdminRoomsPage() {
                 style={{ borderTop: `4px solid ${item.color}` }}
               >
                 <p className="font-heading text-3xl font-semibold text-[#192B35]">{item.value}</p>
-                <p className="mt-2 text-xs text-gray-600 sm:text-sm">{item.label}</p>
+                <p className="mt-2 text-xs text-[#575148] sm:text-sm">{item.label}</p>
               </div>
             ))}
           </section>
@@ -363,11 +469,14 @@ export default function AdminRoomsPage() {
             {/* Tabs */}
             <div className="mb-6 flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={() => {
                   setActiveTab("type");
                   setSearch("");
+                  setConfirmDeleteRoomId(null);
+                  setConfirmDeleteTypeId(null);
                 }}
-                className={`rounded-xl border px-5 py-3 text-sm font-medium transition ${
+                className={`min-h-[44px] rounded-xl border px-5 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] ${
                   activeTab === "type"
                     ? "border-[#192B35] bg-[#192B35] text-white"
                     : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:bg-[#F5F0E8]"
@@ -377,11 +486,14 @@ export default function AdminRoomsPage() {
               </button>
 
               <button
+                type="button"
                 onClick={() => {
                   setActiveTab("unit");
                   setSearch("");
+                  setConfirmDeleteRoomId(null);
+                  setConfirmDeleteTypeId(null);
                 }}
-                className={`rounded-xl border px-5 py-3 text-sm font-medium transition ${
+                className={`min-h-[44px] rounded-xl border px-5 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] ${
                   activeTab === "unit"
                     ? "border-[#192B35] bg-[#192B35] text-white"
                     : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:bg-[#F5F0E8]"
@@ -400,27 +512,24 @@ export default function AdminRoomsPage() {
                 }
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-2 text-xs outline-none focus:border-[#C6A46A] sm:w-[260px]"
+                className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[260px]"
               />
 
               {activeTab === "unit" && (
-                <select
+                <SelectDropdown
+                  ariaLabel="Filter room status"
                   value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="w-full rounded-lg border border-[#DED8CE] bg-white px-3 py-2 text-xs outline-none focus:border-[#C6A46A] sm:w-auto"
-                >
-                  <option value="All">All Statuses</option>
-                  <option value="Available">Available</option>
-                  <option value="Occupied">Occupied</option>
-                  <option value="Reserved">Reserved</option>
-                  <option value="Maintenance">Maintenance</option>
-                </select>
+                  onChange={(val) => setFilterStatus(val as RoomFilterValue)}
+                  options={FILTER_STATUS_OPTIONS}
+                  className="w-full sm:w-[210px]"
+                />
               )}
 
               <button
+                type="button"
                 onClick={activeTab === "unit" ? openAddRoom : openAddType}
                 disabled={activeTab === "unit" && roomTypes.length === 0}
-                className="w-full rounded-lg bg-[#C6A46A] px-4 py-2 text-xs font-medium text-[#192B35] transition hover:bg-[#B8955D] disabled:cursor-not-allowed disabled:opacity-50 sm:ml-auto sm:w-auto"
+                className="min-h-[44px] w-full rounded-xl bg-[#C6A46A] px-5 py-2.5 text-sm font-semibold text-[#192B35] transition hover:bg-[#B8955D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#192B35] disabled:cursor-not-allowed disabled:opacity-50 sm:ml-auto sm:w-auto"
               >
                 {activeTab === "unit" ? "+ Add Room Unit" : "+ Add Room Type"}
               </button>
@@ -430,64 +539,108 @@ export default function AdminRoomsPage() {
             {activeTab === "unit" && (
               <>
                 <div className="w-full overflow-x-auto">
-                  <table className="w-full min-w-[650px] table-fixed text-left text-xs md:min-w-0">
-                    <thead className="border-b border-[#E2D8C8] text-[11px] uppercase text-gray-500">
+                  <table className="w-full min-w-[720px] table-fixed text-left text-xs md:min-w-0">
+                    <thead className="border-b border-[#E2D8C8] text-[11px] uppercase text-[#615A50]">
                       <tr>
                         <th className="w-[6%] px-2 py-3 font-medium">No.</th>
-                        <th className="w-[20%] px-2 py-3 font-medium">Room</th>
-                        <th className="w-[22%] px-2 py-3 font-medium">Type</th>
-                        <th className="w-[18%] px-2 py-3 font-medium">Floor</th>
-                        <th className="w-[20%] px-2 py-3 font-medium">Status</th>
+                        <th className="w-[18%] px-2 py-3 font-medium">Room</th>
+                        <th className="w-[20%] px-2 py-3 font-medium">Type</th>
+                        <th className="w-[12%] px-2 py-3 font-medium">Floor</th>
+                        <th className="w-[16%] px-2 py-3 font-medium">Occupancy</th>
+                        <th className="w-[14%] px-2 py-3 font-medium">Housekeeping</th>
                         <th className="w-[14%] px-2 py-3 text-center font-medium">Actions</th>
                       </tr>
                     </thead>
 
                     <tbody>
-                      {filteredRooms.length > 0 ? (
-                        filteredRooms.map((room, index) => (
-                          <tr
-                            key={room.id}
-                            className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
-                          >
-                            <td className="px-2 py-3 text-gray-500">{index + 1}</td>
-                            <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
-                              {room.number}
-                            </td>
-                            <td className="break-words px-2 py-3">{room.type}</td>
-                            <td className="px-2 py-3">Floor {room.floor}</td>
-                            <td className="px-2 py-3">
-                              <span
-                                className={`inline-block rounded-full px-2 py-1 text-[10px] font-medium ${statusStyles[room.status]}`}
-                              >
-                                {room.status}
-                              </span>
-                            </td>
-                            <td className="px-2 py-3 text-center">
-                              <div className="flex items-center justify-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditRoom(room)}
-                                  className="font-medium text-[#9A763D] hover:underline"
-                                >
-                                  Edit
-                                </button>
-                                {canDelete && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteRoom(room)}
-                                    className="font-medium text-[#A15F55] hover:underline"
-                                  >
-                                    Delete
-                                  </button>
+                      {loading ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                            Loading room units...
+                          </td>
+                        </tr>
+                      ) : filteredRooms.length > 0 ? (
+                        filteredRooms.map((room, index) => {
+                          const display = getRoomDisplayStatus(room);
+                          const hk = getHousekeepingBadge(room.housekeepingStatus);
+                          const confirming = confirmDeleteRoomId === room.id;
+
+                          return (
+                            <tr
+                              key={room.id}
+                              className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
+                            >
+                              <td className="px-2 py-3 text-[#615A50]">{index + 1}</td>
+                              <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
+                                {room.roomNumber}
+                                {room.notes && (
+                                  <p className="mt-0.5 text-[11px] font-normal text-[#6E655A]">
+                                    {room.notes}
+                                  </p>
                                 )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))
+                              </td>
+                              <td className="break-words px-2 py-3">{room.roomTypeName}</td>
+                              <td className="px-2 py-3">Floor {room.floor}</td>
+                              <td className="px-2 py-3">
+                                <span
+                                  className={`inline-block rounded-full px-2.5 py-1 text-[11px] font-medium ${display.style}`}
+                                >
+                                  {display.label}
+                                </span>
+                              </td>
+                              <td className="px-2 py-3">
+                                <span
+                                  className={`inline-block rounded-full px-2.5 py-1 text-[11px] font-medium ${hk.style}`}
+                                >
+                                  {hk.label}
+                                </span>
+                              </td>
+                              <td className="px-2 py-3 text-center">
+                                {confirming ? (
+                                  <div className="flex flex-col items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteRoom(room)}
+                                      className="font-semibold text-[#8F4339] hover:underline"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteRoomId(null)}
+                                      className="text-[11px] text-[#615A50] hover:underline"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-center gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditRoom(room)}
+                                      className="font-medium text-[#785E33] hover:underline"
+                                    >
+                                      Edit
+                                    </button>
+                                    {canDelete && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteRoomId(room.id)}
+                                        className="font-medium text-[#8F4339] hover:underline"
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       ) : (
                         <tr>
-                          <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
-                            No room units found.
+                          <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                            No room units match your filter.
                           </td>
                         </tr>
                       )}
@@ -495,7 +648,7 @@ export default function AdminRoomsPage() {
                   </table>
                 </div>
 
-                <p className="mt-4 text-xs text-gray-400">
+                <p className="mt-4 text-xs text-[#6E655A]">
                   Showing {filteredRooms.length} of {totalRooms} room units.
                 </p>
               </>
@@ -505,63 +658,96 @@ export default function AdminRoomsPage() {
             {activeTab === "type" && (
               <>
                 <div className="w-full overflow-x-auto">
-                  <table className="w-full min-w-[850px] table-fixed text-left text-[11px] md:min-w-0">
-                    <thead className="border-b border-[#E2D8C8] text-[10px] uppercase text-gray-500">
+                  <table className="w-full min-w-[850px] table-fixed text-left text-xs md:min-w-0">
+                    <thead className="border-b border-[#E2D8C8] text-[10px] uppercase text-[#615A50]">
                       <tr>
                         <th className="w-[5%] px-2 py-3 font-medium">No.</th>
-                        <th className="w-[14%] px-2 py-3 font-medium">Room Type</th>
+                        <th className="w-[16%] px-2 py-3 font-medium">Room Type</th>
                         <th className="w-[22%] px-2 py-3 font-medium">Description</th>
-                        <th className="w-[10%] px-2 py-3 font-medium">Capacity</th>
-                        <th className="w-[20%] px-2 py-3 font-medium">Facilities</th>
-                        <th className="w-[16%] px-2 py-3 font-medium">Rate / Night</th>
+                        <th className="w-[11%] px-2 py-3 font-medium">Capacity</th>
+                        <th className="w-[19%] px-2 py-3 font-medium">Facilities</th>
+                        <th className="w-[14%] px-2 py-3 font-medium">Rate / Night</th>
                         <th className="w-[13%] px-2 py-3 text-center font-medium">Actions</th>
                       </tr>
                     </thead>
 
                     <tbody>
-                      {filteredTypes.length > 0 ? (
-                        filteredTypes.map((type, index) => (
-                          <tr
-                            key={type.id}
-                            className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
-                          >
-                            <td className="px-2 py-3 text-gray-500">{index + 1}</td>
-                            <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
-                              {type.name}
-                            </td>
-                            <td className="break-words px-2 py-3 leading-5 text-gray-500">
-                              {type.description}
-                            </td>
-                            <td className="px-2 py-3">{type.capacity} guests</td>
-                            <td className="break-words px-2 py-3 leading-5">{type.facilities}</td>
-                            <td className="break-words px-2 py-3 font-medium text-[#192B35]">
-                              {formatRupiah(type.price)}
-                            </td>
-                            <td className="px-2 py-3 text-center">
-                              <div className="flex items-center justify-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditType(type)}
-                                  className="font-medium text-[#9A763D] hover:underline"
-                                >
-                                  Edit
-                                </button>
-                                {canDelete && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteType(type)}
-                                    className="font-medium text-[#A15F55] hover:underline"
-                                  >
-                                    Delete
-                                  </button>
+                      {loading ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                            Loading room types...
+                          </td>
+                        </tr>
+                      ) : filteredTypes.length > 0 ? (
+                        filteredTypes.map((type, index) => {
+                          const confirming = confirmDeleteTypeId === type.id;
+                          return (
+                            <tr
+                              key={type.id}
+                              className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
+                            >
+                              <td className="px-2 py-3 text-[#615A50]">{index + 1}</td>
+                              <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
+                                {type.name}
+                                <p className="mt-0.5 text-[11px] font-normal text-[#6E655A]">
+                                  {type.sizeSqm} sqm · {type.bedType}
+                                </p>
+                              </td>
+                              <td className="break-words px-2 py-3 leading-5 text-[#615A50]">
+                                {type.description}
+                              </td>
+                              <td className="px-2 py-3">{type.capacity} guests</td>
+                              <td className="break-words px-2 py-3 leading-5">
+                                {type.facilities.join(", ")}
+                              </td>
+                              <td className="break-words px-2 py-3 font-medium text-[#192B35]">
+                                {formatRupiah(type.ratePerNight)}
+                              </td>
+                              <td className="px-2 py-3 text-center">
+                                {confirming ? (
+                                  <div className="flex flex-col items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteType(type)}
+                                      className="font-semibold text-[#8F4339] hover:underline"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteTypeId(null)}
+                                      className="text-[11px] text-[#615A50] hover:underline"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-center gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditType(type)}
+                                      className="font-medium text-[#785E33] hover:underline"
+                                    >
+                                      Edit
+                                    </button>
+                                    {canDelete && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteTypeId(type.id)}
+                                        className="font-medium text-[#8F4339] hover:underline"
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))
+                              </td>
+                            </tr>
+                          );
+                        })
                       ) : (
                         <tr>
-                          <td colSpan={7} className="px-4 py-12 text-center text-gray-400">
+                          <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
                             No room types found.
                           </td>
                         </tr>
@@ -570,7 +756,7 @@ export default function AdminRoomsPage() {
                   </table>
                 </div>
 
-                <p className="mt-4 text-xs text-gray-400">
+                <p className="mt-4 text-xs text-[#6E655A]">
                   Showing {filteredTypes.length} of {roomTypes.length} room types.
                 </p>
               </>
@@ -581,101 +767,138 @@ export default function AdminRoomsPage() {
 
       {/* ADD / EDIT ROOM UNIT MODAL */}
       {showRoomModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="room-unit-modal-title"
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4"
+        >
           <div className="my-auto max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[20px] bg-[#FFFDFA] p-5 shadow-xl sm:p-7 md:max-h-none">
             <div className="mb-6 flex items-center justify-between">
               <div>
-                <h2 className="font-heading text-2xl font-semibold text-[#192B35]">
+                <h2
+                  id="room-unit-modal-title"
+                  className="font-heading text-2xl font-semibold text-[#192B35]"
+                >
                   {editingRoom ? "Edit Room Unit" : "Add Room Unit"}
                 </h2>
-                <p className="mt-1 text-sm text-gray-500">Complete the room unit information.</p>
+                <p className="mt-1 text-sm text-[#615A50]">Complete the room unit information.</p>
               </div>
 
               <button
+                type="button"
                 onClick={() => setShowRoomModal(false)}
-                className="text-2xl text-gray-400 hover:text-gray-700"
-                aria-label="Close"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-2xl text-[#615A50] hover:bg-[#F5F0E8] hover:text-[#192B35]"
+                aria-label="Close modal"
               >
                 ×
               </button>
             </div>
 
+            {modalError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-3.5 py-2.5 text-xs font-medium text-[#8F4339]"
+              >
+                {modalError}
+              </div>
+            )}
+
             <form onSubmit={handleRoomSubmit} className="space-y-4">
               <div>
-                <label className="mb-2 block text-sm font-medium">Room Number</label>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">Room Number</label>
                 <input
                   required
-                  value={roomForm.number}
-                  onChange={(e) => setRoomForm({ ...roomForm, number: e.target.value })}
-                  placeholder="Example: S-106"
-                  className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                  value={roomForm.roomNumber}
+                  onChange={(e) => setRoomForm({ ...roomForm, roomNumber: e.target.value })}
+                  placeholder="Example: 106"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-2 block text-sm font-medium">Room Type</label>
-                  <select
-                    required
-                    value={roomForm.type}
-                    onChange={(e) => setRoomForm({ ...roomForm, type: e.target.value })}
-                    className="w-full rounded-lg border border-[#DED8CE] bg-white px-3 py-3 text-sm outline-none focus:border-[#C6A46A]"
-                  >
-                    {roomTypes.map((type) => (
-                      <option key={type.id} value={type.name}>
-                        {type.name}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">Room Type</label>
+                  <SelectDropdown
+                    ariaLabel="Select room type"
+                    value={roomForm.roomTypeId}
+                    onChange={(val) => setRoomForm({ ...roomForm, roomTypeId: val })}
+                    options={roomTypeOptions}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm font-medium">Floor</label>
-                  <select
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">Floor</label>
+                  <SelectDropdown
+                    ariaLabel="Select floor"
                     value={roomForm.floor}
-                    onChange={(e) => setRoomForm({ ...roomForm, floor: e.target.value })}
-                    className="w-full rounded-lg border border-[#DED8CE] bg-white px-3 py-3 text-sm outline-none focus:border-[#C6A46A]"
-                  >
-                    <option value="1">Floor 1</option>
-                    <option value="2">Floor 2</option>
-                    <option value="3">Floor 3</option>
-                    <option value="4">Floor 4</option>
-                  </select>
+                    onChange={(val) => setRoomForm({ ...roomForm, floor: val })}
+                    options={FLOOR_OPTIONS}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                    Room Status
+                  </label>
+                  <SelectDropdown
+                    ariaLabel="Select room status"
+                    value={roomForm.status}
+                    onChange={(val) => setRoomForm({ ...roomForm, status: val as RoomFilterValue })}
+                    options={ROOM_STATUS_FORM_OPTIONS}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                    Housekeeping Status
+                  </label>
+                  <SelectDropdown
+                    ariaLabel="Select housekeeping status"
+                    value={roomForm.housekeepingStatus}
+                    onChange={(val) =>
+                      setRoomForm({
+                        ...roomForm,
+                        housekeepingStatus: val as HousekeepingStatus,
+                      })
+                    }
+                    options={HOUSEKEEPING_OPTIONS}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
                 </div>
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">Room Status</label>
-                <select
-                  value={roomForm.status}
-                  onChange={(e) =>
-                    setRoomForm({
-                      ...roomForm,
-                      status: e.target.value as RoomStatus,
-                    })
-                  }
-                  className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
-                >
-                  <option value="Available">Available</option>
-                  <option value="Occupied">Occupied</option>
-                  <option value="Reserved">Reserved</option>
-                  <option value="Maintenance">Maintenance</option>
-                </select>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                  Unit Notes (Optional)
+                </label>
+                <input
+                  value={roomForm.notes}
+                  onChange={(e) => setRoomForm({ ...roomForm, notes: e.target.value })}
+                  placeholder="Example: Corner balcony, extra quiet"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
+                />
               </div>
 
               <div className="flex flex-col-reverse justify-end gap-3 pt-4 sm:flex-row">
                 <button
                   type="button"
                   onClick={() => setShowRoomModal(false)}
-                  className="rounded-lg border border-[#DED8CE] px-5 py-3 text-sm text-gray-600 hover:bg-[#F5F0E8]"
+                  className="min-h-[44px] rounded-xl border border-[#DED8CE] px-5 py-2.5 text-sm text-[#575148] hover:bg-[#F5F0E8]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#192B35] px-5 py-3 text-sm font-medium text-white hover:bg-[#304650]"
+                  disabled={submitting}
+                  className="min-h-[44px] rounded-xl bg-[#192B35] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#304650] disabled:opacity-60"
                 >
-                  {editingRoom ? "Save Changes" : "Add Room"}
+                  {submitting ? "Saving..." : editingRoom ? "Save Changes" : "Add Room"}
                 </button>
               </div>
             </form>
@@ -685,78 +908,130 @@ export default function AdminRoomsPage() {
 
       {/* ADD / EDIT ROOM TYPE MODAL */}
       {showTypeModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4">
-          <div className="my-auto max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[20px] bg-[#FFFDFA] p-5 shadow-xl sm:p-7 md:max-h-none">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="room-type-modal-title"
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4"
+        >
+          <div className="my-auto max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[20px] bg-[#FFFDFA] p-5 shadow-xl sm:p-7">
             <div className="mb-6 flex items-center justify-between">
               <div>
-                <h2 className="font-heading text-2xl font-semibold text-[#192B35]">
+                <h2
+                  id="room-type-modal-title"
+                  className="font-heading text-2xl font-semibold text-[#192B35]"
+                >
                   {editingType ? "Edit Room Type" : "Add Room Type"}
                 </h2>
-                <p className="mt-1 text-sm text-gray-500">
-                  Complete the room type details and rates.
+                <p className="mt-1 text-sm text-[#615A50]">
+                  Complete the room type details and nightly rate.
                 </p>
               </div>
 
               <button
+                type="button"
                 onClick={() => setShowTypeModal(false)}
-                className="text-2xl text-gray-400 hover:text-gray-700"
-                aria-label="Close"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-2xl text-[#615A50] hover:bg-[#F5F0E8] hover:text-[#192B35]"
+                aria-label="Close modal"
               >
                 ×
               </button>
             </div>
 
+            {modalError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-3.5 py-2.5 text-xs font-medium text-[#8F4339]"
+              >
+                {modalError}
+              </div>
+            )}
+
             <form onSubmit={handleTypeSubmit} className="space-y-4">
               <div>
-                <label className="mb-2 block text-sm font-medium">Room Type Name</label>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                  Room Type Name
+                </label>
                 <input
                   required
                   value={typeForm.name}
                   onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })}
-                  placeholder="Example: Executive"
-                  className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                  placeholder="Example: Executive Suite"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
                 />
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">Room Description</label>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                  Room Description
+                </label>
                 <textarea
                   required
                   rows={3}
                   value={typeForm.description}
                   onChange={(e) => setTypeForm({ ...typeForm, description: e.target.value })}
                   placeholder="Enter room description..."
-                  className="w-full resize-none rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                  className="w-full resize-none rounded-xl border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
                 />
               </div>
 
-              <div>
-                <label className="mb-2 block text-sm font-medium">Capacity (guests)</label>
-                <input
-                  required
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={typeForm.capacity}
-                  onChange={(e) => setTypeForm({ ...typeForm, capacity: e.target.value })}
-                  className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
-                />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">Capacity</label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={typeForm.capacity}
+                    onChange={(e) => setTypeForm({ ...typeForm, capacity: e.target.value })}
+                    className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                    Size (sqm)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={typeForm.sizeSqm}
+                    onChange={(e) => setTypeForm({ ...typeForm, sizeSqm: e.target.value })}
+                    className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">Bed Type</label>
+                  <input
+                    required
+                    value={typeForm.bedType}
+                    onChange={(e) => setTypeForm({ ...typeForm, bedType: e.target.value })}
+                    placeholder="King Bed"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">Room Facilities</label>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                  Facilities (comma-separated)
+                </label>
                 <textarea
                   required
                   rows={2}
                   value={typeForm.facilities}
                   onChange={(e) => setTypeForm({ ...typeForm, facilities: e.target.value })}
-                  placeholder="Example: Wi-Fi, AC, TV, bathroom"
-                  className="w-full resize-none rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                  placeholder="Wi-Fi, AC, Smart TV, Rain Shower"
+                  className="w-full resize-none rounded-xl border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
                 />
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
                   Rate per Night (IDR){canOverridePricing ? " · System Override Enabled" : ""}
                 </label>
                 <input
@@ -764,10 +1039,10 @@ export default function AdminRoomsPage() {
                   type="number"
                   min="1"
                   step="1"
-                  value={typeForm.price}
-                  onChange={(e) => setTypeForm({ ...typeForm, price: e.target.value })}
-                  placeholder="Example: 450000"
-                  className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                  value={typeForm.ratePerNight}
+                  onChange={(e) => setTypeForm({ ...typeForm, ratePerNight: e.target.value })}
+                  placeholder="Example: 650000"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
                 />
               </div>
 
@@ -775,15 +1050,16 @@ export default function AdminRoomsPage() {
                 <button
                   type="button"
                   onClick={() => setShowTypeModal(false)}
-                  className="rounded-lg border border-[#DED8CE] px-5 py-3 text-sm text-gray-600 hover:bg-[#F5F0E8]"
+                  className="min-h-[44px] rounded-xl border border-[#DED8CE] px-5 py-2.5 text-sm text-[#575148] hover:bg-[#F5F0E8]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#192B35] px-5 py-3 text-sm font-medium text-white hover:bg-[#304650]"
+                  disabled={submitting}
+                  className="min-h-[44px] rounded-xl bg-[#192B35] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#304650] disabled:opacity-60"
                 >
-                  {editingType ? "Save Changes" : "Add Room Type"}
+                  {submitting ? "Saving..." : editingType ? "Save Changes" : "Add Room Type"}
                 </button>
               </div>
             </form>

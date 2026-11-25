@@ -4,12 +4,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
+import { signInAccount } from "@/lib/hotelService";
 import {
   SEEDED_PASSWORD,
   SEEDED_ROLE_ACCOUNTS,
   findSeededAccountByEmail,
   getDefaultPortalPath,
-  setAuthSession,
+  isCustomerRole,
   type RoleSlug,
   type SeededRoleAccount,
 } from "@/lib/rbac";
@@ -18,17 +19,19 @@ function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
+  const roomTypeId = searchParams.get("roomTypeId");
   const room = searchParams.get("room");
   const checkIn = searchParams.get("checkIn");
   const checkOut = searchParams.get("checkOut");
   const guests = searchParams.get("guests");
 
-  const hasBookingDetails = room && checkIn && checkOut && guests;
+  const hasBookingDetails = Boolean(room && checkIn && checkOut && guests);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [selectedRole, setSelectedRole] = useState<RoleSlug | "">("");
   const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(true);
   const [copiedRole, setCopiedRole] = useState<RoleSlug | null>(null);
 
@@ -53,45 +56,39 @@ function LoginContent() {
     }
   };
 
-  const handleLogin = (e: FormEvent<HTMLFormElement>) => {
+  const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setMessage("");
+    setSubmitting(true);
 
-    const matchedAccount = findSeededAccountByEmail(email);
-    const activeRole = selectedRole || matchedAccount?.role;
+    try {
+      const { session } = await signInAccount(email, password);
+      const targetPath = getDefaultPortalPath(session.role);
 
-    if (activeRole && matchedAccount && password === SEEDED_PASSWORD) {
-      setAuthSession({
-        email: matchedAccount.email,
-        name: matchedAccount.name,
-        role: activeRole,
-      });
-
-      const targetPath = getDefaultPortalPath(activeRole);
-      if (hasBookingDetails && (activeRole === "user" || activeRole === "guest")) {
-        const bookingQuery = new URLSearchParams({
-          room,
-          checkIn,
-          checkOut,
-          guests,
-        }).toString();
-        router.push(`/dashboard/guest/booking?${bookingQuery}`);
+      if (hasBookingDetails && isCustomerRole(session.role)) {
+        const bookingParams = new URLSearchParams({
+          room: room || "",
+          checkIn: checkIn || "",
+          checkOut: checkOut || "",
+          guests: guests || "1",
+        });
+        if (roomTypeId) {
+          bookingParams.set("roomTypeId", roomTypeId);
+        }
+        router.push(`/dashboard/guest/booking?${bookingParams.toString()}`);
         return;
       }
 
       router.push(targetPath);
-      return;
-    }
-
-    if (matchedAccount && password !== SEEDED_PASSWORD) {
+    } catch (err) {
       setMessage(
-        `Invalid password for ${matchedAccount.email}. Demo seed password is ${SEEDED_PASSWORD}.`,
+        err instanceof Error
+          ? err.message
+          : "Unable to sign in. Check your credentials or choose an account from the Role Guide below.",
       );
-      return;
+    } finally {
+      setSubmitting(false);
     }
-
-    setMessage(
-      "Select a role in the guide below or enter a seeded account email with the demo password to preview its portal.",
-    );
   };
 
   return (
@@ -116,12 +113,12 @@ function LoginContent() {
           />
           <div>
             <p className="font-serif text-2xl font-semibold tracking-wide">SCA JAYA</p>
-            <p className="text-[9px] tracking-[0.3em] text-[#C6A46A]">HOTEL MANAGEMENT</p>
+            <p className="text-[9px] tracking-[0.3em] text-[#E5CC9F]">HOTEL MANAGEMENT</p>
           </div>
         </Link>
 
         <div className="relative z-10 max-w-lg -translate-y-10 pb-8">
-          <p className="mb-4 text-[10px] font-medium tracking-[0.28em] text-[#C6A46A]">
+          <p className="mb-4 text-[10px] font-medium tracking-[0.28em] text-[#E5CC9F]">
             WELCOME BACK
           </p>
 
@@ -131,12 +128,12 @@ function LoginContent() {
             our <span className="italic text-[#E5CC9F]">priority.</span>
           </h1>
 
-          <p className="mt-6 max-w-sm text-sm leading-7 text-white/80">
+          <p className="mt-6 max-w-sm text-sm leading-7 text-white/85">
             Experience comfort and thoughtful hospitality with SCA JAYA. Your journey begins here.
           </p>
         </div>
 
-        <p className="relative z-10 text-[10px] tracking-[0.2em] text-white/60">
+        <p className="relative z-10 text-[10px] tracking-[0.2em] text-white/70">
           © 2026 SCA JAYA HOTEL
         </p>
       </section>
@@ -172,7 +169,7 @@ function LoginContent() {
               Welcome <span className="italic text-[#785E33]">Back.</span>
             </h2>
 
-            <p className="mt-3 text-xs leading-6 text-gray-600 sm:mt-4 sm:text-sm sm:leading-7">
+            <p className="mt-3 text-xs leading-6 text-gray-700 sm:mt-4 sm:text-sm sm:leading-7">
               Sign in to access your SCA JAYA account and manage your stay.
             </p>
 
@@ -275,9 +272,10 @@ function LoginContent() {
 
             <button
               type="submit"
-              className="h-11 w-full rounded-xl bg-[#192B35] text-xs font-semibold tracking-[0.18em] text-[#C6A46A] transition hover:bg-[#C6A46A] hover:text-[#192B35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35] sm:h-12"
+              disabled={submitting}
+              className="h-11 w-full rounded-xl bg-[#192B35] text-xs font-semibold tracking-[0.18em] text-[#E5CC9F] transition hover:bg-[#C6A46A] hover:text-[#192B35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35] disabled:cursor-not-allowed disabled:opacity-70 sm:h-12"
             >
-              SIGN IN
+              {submitting ? "SIGNING IN..." : "SIGN IN"}
             </button>
 
             {message && (
@@ -303,7 +301,7 @@ function LoginContent() {
                 >
                   ROLE LOGIN GUIDE
                 </p>
-                <p className="mt-1 text-xs leading-5 text-gray-600">
+                <p className="mt-1 text-xs leading-5 text-gray-700">
                   All roles sign in at <code className="font-mono text-[#192B35]">/login</code> and
                   redirect to their assigned portal.
                 </p>
@@ -341,7 +339,7 @@ function LoginContent() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-baseline gap-2">
                           <span className="text-xs font-semibold text-[#192B35]">{item.label}</span>
-                          <span className="text-[11px] text-gray-600">({item.accountName})</span>
+                          <span className="text-[11px] text-gray-700">({item.accountName})</span>
                         </div>
                         <span className="font-mono text-[11px] font-medium text-[#785E33]">
                           {item.portalPath}
@@ -352,7 +350,7 @@ function LoginContent() {
                         {item.email} <span className="text-gray-500">/</span> {SEEDED_PASSWORD}
                       </p>
 
-                      <p className="mt-1 text-[11px] leading-4 text-gray-600">{item.accessNote}</p>
+                      <p className="mt-1 text-[11px] leading-4 text-gray-700">{item.accessNote}</p>
 
                       <div className="mt-2.5 flex flex-wrap gap-2">
                         <button
@@ -360,7 +358,7 @@ function LoginContent() {
                           onClick={() => handlePrefillRole(item)}
                           className={`min-h-[44px] flex-1 rounded-lg border px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B35] ${
                             isSelected
-                              ? "border-[#192B35] bg-[#192B35] text-[#C6A46A]"
+                              ? "border-[#192B35] bg-[#192B35] text-[#E5CC9F]"
                               : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:border-[#C6A46A] hover:bg-[#EFE9DE]"
                           }`}
                         >
@@ -380,7 +378,7 @@ function LoginContent() {
                   );
                 })}
 
-                <p className="pt-1 text-[11px] leading-5 text-gray-600">
+                <p className="pt-1 text-[11px] leading-5 text-gray-700">
                   Demo seed password for all accounts:{" "}
                   <code className="font-mono font-semibold text-[#192B35]">{SEEDED_PASSWORD}</code>.
                   Staff &amp; admin roles are assigned by Super Admin; new signups default to the{" "}
@@ -398,7 +396,7 @@ function LoginContent() {
           </section>
 
           {/* REGISTER */}
-          <p className="mt-7 text-center text-xs text-gray-600 sm:mt-8 sm:text-sm">
+          <p className="mt-7 text-center text-xs text-gray-700 sm:mt-8 sm:text-sm">
             Don&apos;t have an account?{" "}
             <Link
               href="/register"

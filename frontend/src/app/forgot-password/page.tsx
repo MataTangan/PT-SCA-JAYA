@@ -3,14 +3,25 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { requestPasswordRecovery } from "@/lib/hotelService";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setMessage("Password recovery will be available once the authentication system is connected.");
+    setMessage("");
+    setSubmitting(true);
+    try {
+      const responseMsg = await requestPasswordRecovery(email);
+      setMessage(responseMsg);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not send password recovery link.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -32,12 +43,12 @@ export default function ForgotPasswordPage() {
           />
           <div>
             <p className="font-serif text-2xl font-semibold tracking-wide">SCA JAYA</p>
-            <p className="text-[9px] tracking-[0.3em] text-[#C6A46A]">HOTEL MANAGEMENT</p>
+            <p className="text-[9px] tracking-[0.3em] text-[#E5CC9F]">HOTEL MANAGEMENT</p>
           </div>
         </Link>
 
         <div className="relative z-10 max-w-lg -translate-y-10 pb-8">
-          <p className="mb-4 text-[10px] font-medium tracking-[0.28em] text-[#C6A46A]">
+          <p className="mb-4 text-[10px] font-medium tracking-[0.28em] text-[#E5CC9F]">
             ACCOUNT RECOVERY
           </p>
 
@@ -47,13 +58,13 @@ export default function ForgotPasswordPage() {
             <span className="italic text-[#E5CC9F]">just one step away.</span>
           </h1>
 
-          <p className="mt-6 max-w-sm text-sm leading-7 text-white/80">
+          <p className="mt-6 max-w-sm text-sm leading-7 text-white/85">
             Do not worry. We will help you get back to your SCA JAYA account and continue your
             journey.
           </p>
         </div>
 
-        <p className="relative z-10 text-[10px] tracking-[0.2em] text-white/60">
+        <p className="relative z-10 text-[10px] tracking-[0.2em] text-white/70">
           © 2026 SCA JAYA HOTEL
         </p>
       </section>
@@ -71,20 +82,20 @@ export default function ForgotPasswordPage() {
             />
             <div>
               <p className="font-serif text-2xl font-semibold text-[#192B35]">SCA JAYA</p>
-              <p className="text-[9px] tracking-[0.26em] text-[#9A7B48]">HOTEL MANAGEMENT</p>
+              <p className="text-[9px] tracking-[0.26em] text-[#785E33]">HOTEL MANAGEMENT</p>
             </div>
           </Link>
 
           <div className="mb-8 sm:mb-10">
-            <p className="mb-3 text-[10px] font-semibold tracking-[0.24em] text-[#9A7B48]">
+            <p className="mb-3 text-[10px] font-semibold tracking-[0.24em] text-[#785E33]">
               PASSWORD RECOVERY
             </p>
 
             <h2 className="font-serif text-4xl font-semibold text-[#192B35] sm:text-5xl">
-              Forgot <span className="italic text-[#9A7B48]">Password?</span>
+              Forgot <span className="italic text-[#785E33]">Password?</span>
             </h2>
 
-            <p className="mt-3 text-xs leading-6 text-gray-600 sm:mt-4 sm:text-sm sm:leading-7">
+            <p className="mt-3 text-xs leading-6 text-gray-700 sm:mt-4 sm:text-sm sm:leading-7">
               Enter the email address associated with your account. We will help you recover access
               to your account.
             </p>
@@ -106,15 +117,16 @@ export default function ForgotPasswordPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="Enter your email address"
-                className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-3.5 text-xs text-[#192B35] outline-none transition placeholder:text-gray-400 focus:border-[#C6A46A] sm:h-12 sm:px-4 sm:text-sm"
+                className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-3.5 text-xs text-[#192B35] outline-none transition placeholder:text-gray-500 focus:border-[#C6A46A] sm:h-12 sm:px-4 sm:text-sm"
               />
             </div>
 
             <button
               type="submit"
-              className="h-11 w-full rounded-xl bg-[#192B35] text-xs font-semibold tracking-[0.18em] text-[#C6A46A] transition hover:bg-[#C6A46A] hover:text-[#192B35] sm:h-12"
+              disabled={submitting}
+              className="h-11 w-full rounded-xl bg-[#192B35] text-xs font-semibold tracking-[0.18em] text-[#E5CC9F] transition hover:bg-[#C6A46A] hover:text-[#192B35] disabled:cursor-not-allowed disabled:opacity-70 sm:h-12"
             >
-              SEND RESET LINK
+              {submitting ? "SENDING..." : "SEND RESET LINK"}
             </button>
 
             {message && (
@@ -127,18 +139,18 @@ export default function ForgotPasswordPage() {
             )}
           </form>
 
-          <p className="mt-8 text-center text-xs text-gray-600 sm:mt-10 sm:text-sm">
+          <p className="mt-8 text-center text-xs text-gray-700 sm:mt-10 sm:text-sm">
             Remember your password?{" "}
             <Link
               href="/login"
-              className="font-semibold text-[#9A7B48] transition hover:text-[#192B35]"
+              className="font-semibold text-[#785E33] transition hover:text-[#192B35]"
             >
               Back to Login
             </Link>
           </p>
 
           <div className="mt-8 border-t border-[#E2D8C8] pt-5 text-center sm:mt-12 sm:pt-6">
-            <p className="text-[9px] tracking-[0.2em] text-gray-500">SCA JAYA HOSPITALITY</p>
+            <p className="text-[9px] tracking-[0.2em] text-gray-600">SCA JAYA HOSPITALITY</p>
           </div>
         </div>
       </section>

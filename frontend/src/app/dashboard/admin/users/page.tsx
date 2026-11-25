@@ -1,18 +1,27 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import SelectDropdown from "@/components/ui/SelectDropdown";
+import {
+  deleteUserAccount,
+  listUsers,
+  saveUserAccount,
+  useHotelRefreshSignal,
+  type UserAccountItem,
+} from "@/lib/hotelService";
 import {
   canDeleteResources,
   canManageRolesAndPermissions,
   canManageStaffUsers,
+  getRoleDisplayLabel,
+  isCustomerRole,
   useAuthSession,
+  type RoleSlug,
 } from "@/lib/rbac";
-
-type UserRole = "SuperAdmin" | "Admin" | "Receptionist" | "Housekeeping" | "User" | "Guest";
-type UserStatus = "Active" | "Inactive";
+import { isSupabaseConfigured } from "@/lib/supabaseClient";
 
 type Permission =
   | "dashboard"
@@ -24,26 +33,6 @@ type Permission =
   | "reports"
   | "financial_reports"
   | "housekeeping";
-
-type User = {
-  id: number;
-  name: string;
-  email: string;
-  phone: string;
-  role: UserRole;
-  status: UserStatus;
-  permissions: Permission[];
-};
-
-const CUSTOMER_ROLES: UserRole[] = ["User", "Guest"];
-const ALL_ROLES: UserRole[] = [
-  "SuperAdmin",
-  "Admin",
-  "Receptionist",
-  "Housekeeping",
-  "User",
-  "Guest",
-];
 
 const permissionOptions: { id: Permission; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
@@ -57,8 +46,8 @@ const permissionOptions: { id: Permission; label: string }[] = [
   { id: "housekeeping", label: "Housekeeping Tasks" },
 ];
 
-const rolePermissions: Record<UserRole, Permission[]> = {
-  SuperAdmin: [
+const rolePermissions: Record<RoleSlug, Permission[]> = {
+  superadmin: [
     "dashboard",
     "reservations",
     "checkin",
@@ -69,253 +58,238 @@ const rolePermissions: Record<UserRole, Permission[]> = {
     "financial_reports",
     "housekeeping",
   ],
-  Admin: ["dashboard", "reservations", "checkin", "rooms", "users", "reports", "housekeeping"],
-  Receptionist: ["dashboard", "reservations", "checkin"],
-  Housekeeping: ["dashboard", "housekeeping"],
-  User: ["dashboard", "reservations"],
-  Guest: ["dashboard", "reservations"],
+  admin: ["dashboard", "reservations", "checkin", "rooms", "users", "reports", "housekeeping"],
+  receptionist: ["dashboard", "reservations", "checkin"],
+  housekeeping: ["dashboard", "housekeeping"],
+  user: ["dashboard", "reservations"],
+  guest: ["dashboard", "reservations"],
 };
 
-const initialUsers: User[] = [
-  {
-    id: 1,
-    name: "Hendra Wijaya",
-    email: "superadmin@hotel-sca.test",
-    phone: "081200000104",
-    role: "SuperAdmin",
-    status: "Active",
-    permissions: rolePermissions.SuperAdmin,
-  },
-  {
-    id: 2,
-    name: "Dewi Anggraini",
-    email: "admin@hotel-sca.test",
-    phone: "081200000103",
-    role: "Admin",
-    status: "Active",
-    permissions: rolePermissions.Admin,
-  },
-  {
-    id: 3,
-    name: "Raka Saputra",
-    email: "receptionist@hotel-sca.test",
-    phone: "081200000101",
-    role: "Receptionist",
-    status: "Active",
-    permissions: rolePermissions.Receptionist,
-  },
-  {
-    id: 4,
-    name: "Sari Wulandari",
-    email: "housekeeping@hotel-sca.test",
-    phone: "081200000102",
-    role: "Housekeeping",
-    status: "Active",
-    permissions: rolePermissions.Housekeeping,
-  },
-  {
-    id: 5,
-    name: "Nadia Kusuma",
-    email: "user@hotel-sca.test",
-    phone: "081200000004",
-    role: "User",
-    status: "Active",
-    permissions: rolePermissions.User,
-  },
-  {
-    id: 6,
-    name: "Ayu Lestari",
-    email: "guest1@hotel-sca.test",
-    phone: "081200000001",
-    role: "Guest",
-    status: "Inactive",
-    permissions: rolePermissions.Guest,
-  },
+const roleStyles: Record<RoleSlug, string> = {
+  superadmin: "bg-[#192B35] text-[#E5CC9F]",
+  admin: "bg-[#E5E9EC] text-[#192B35]",
+  receptionist: "bg-[#F4EBD9] text-[#785E33]",
+  housekeeping: "bg-[#E7EEE5] text-[#35553A]",
+  user: "bg-[#E9EEF3] text-[#2F4E63]",
+  guest: "bg-[#F0E8F2] text-[#6B4E75]",
+};
+
+const ROLE_FILTER_OPTIONS = [
+  { value: "all", label: "All Roles" },
+  { value: "superadmin", label: "Super Admin" },
+  { value: "admin", label: "Admin" },
+  { value: "receptionist", label: "Receptionist" },
+  { value: "housekeeping", label: "Housekeeping" },
+  { value: "user", label: "User" },
+  { value: "guest", label: "Guest" },
 ];
 
-const statusStyles: Record<UserStatus, string> = {
-  Active: "bg-[#E7EEE5] text-[#587052]",
-  Inactive: "bg-[#F3E2DF] text-[#A15F55]",
-};
+const STATUS_FILTER_OPTIONS = [
+  { value: "all", label: "All Statuses" },
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+];
 
-const roleStyles: Record<UserRole, string> = {
-  SuperAdmin: "bg-[#192B35] text-[#C6A46A]",
-  Admin: "bg-[#E5E9EC] text-[#192B35]",
-  Receptionist: "bg-[#F4EBD9] text-[#9A763D]",
-  Housekeeping: "bg-[#E7EEE5] text-[#587052]",
-  User: "bg-[#E9EEF3] text-[#2F4E63]",
-  Guest: "bg-[#F0E8F2] text-[#80618A]",
-};
+const ACCOUNT_STATUS_OPTIONS = [
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+];
 
-function isCustomerAccountRole(role: UserRole): boolean {
-  return CUSTOMER_ROLES.includes(role);
-}
+const CUSTOMER_ROLE_OPTIONS = [
+  { value: "user", label: "User (Customer)" },
+  { value: "guest", label: "Guest (Legacy)" },
+];
+
+const ALL_ROLE_OPTIONS = [
+  { value: "superadmin", label: "Super Admin" },
+  { value: "admin", label: "Admin" },
+  { value: "receptionist", label: "Receptionist" },
+  { value: "housekeeping", label: "Housekeeping" },
+  { value: "user", label: "User (Customer)" },
+  { value: "guest", label: "Guest (Legacy)" },
+];
 
 export default function AdminUsersPage() {
   const { session } = useAuthSession();
+  const refreshSignal = useHotelRefreshSignal();
   const canManageStaff = canManageStaffUsers(session?.role);
   const canManageRoles = canManageRolesAndPermissions(session?.role);
   const canDelete = canDeleteResources(session?.role);
+  const supabaseLive = isSupabaseConfigured();
 
-  const [users, setUsers] = useState<User[]>(initialUsers);
+  const [users, setUsers] = useState<UserAccountItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
   const [search, setSearch] = useState("");
-  const [filterRole, setFilterRole] = useState("All");
-  const [filterStatus, setFilterStatus] = useState("All");
+  const [filterRole, setFilterRole] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
+
+  const [feedback, setFeedback] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [modalError, setModalError] = useState("");
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
 
   const [showModal, setShowModal] = useState(false);
-  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editingUser, setEditingUser] = useState<UserAccountItem | null>(null);
 
   const [form, setForm] = useState({
-    name: "",
+    fullName: "",
     email: "",
     phone: "",
-    role: "User" as UserRole,
-    status: "Active" as UserStatus,
-    permissions: [...rolePermissions.User] as Permission[],
+    role: "user" as RoleSlug,
+    status: "active" as "active" | "inactive",
   });
 
-  const filteredUsers = useMemo(() => {
-    const keyword = search.toLowerCase();
+  useEffect(() => {
+    let cancelled = false;
 
+    listUsers()
+      .then((rows) => {
+        if (!cancelled) {
+          setUsers(rows);
+          setErrorMsg("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Unable to load user directory.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSignal]);
+
+  useEffect(() => {
+    if (!showModal) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setShowModal(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showModal]);
+
+  async function refreshUsers() {
+    const rows = await listUsers();
+    setUsers(rows);
+  }
+
+  const filteredUsers = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
     return users.filter((user) => {
       const matchesSearch =
-        user.name.toLowerCase().includes(keyword) ||
+        !keyword ||
+        user.fullName.toLowerCase().includes(keyword) ||
         user.email.toLowerCase().includes(keyword) ||
-        user.phone.includes(keyword);
+        user.phone.toLowerCase().includes(keyword);
 
-      const matchesRole = filterRole === "All" || user.role === filterRole;
-      const matchesStatus = filterStatus === "All" || user.status === filterStatus;
+      const matchesRole = filterRole === "all" || user.role === filterRole;
+      const matchesStatus =
+        filterStatus === "all" || (filterStatus === "active" ? user.isActive : !user.isActive);
 
       return matchesSearch && matchesRole && matchesStatus;
     });
   }, [users, search, filterRole, filterStatus]);
 
-  const activeUsers = users.filter((user) => user.status === "Active").length;
-  const inactiveUsers = users.filter((user) => user.status === "Inactive").length;
+  const activeUsers = users.filter((user) => user.isActive).length;
+  const inactiveUsers = users.filter((user) => !user.isActive).length;
+  const assignableRoleOptions = canManageStaff ? ALL_ROLE_OPTIONS : CUSTOMER_ROLE_OPTIONS;
 
-  const assignableRoles = canManageStaff ? ALL_ROLES : CUSTOMER_ROLES;
-
-  function canEditAccount(target: User): boolean {
-    if (canManageStaff) {
-      return true;
-    }
-    return isCustomerAccountRole(target.role);
+  function canEditAccount(target: UserAccountItem): boolean {
+    if (canManageStaff) return true;
+    return isCustomerRole(target.role);
   }
 
   function openAddModal() {
     setEditingUser(null);
+    setModalError("");
     setForm({
-      name: "",
+      fullName: "",
       email: "",
       phone: "",
-      role: "User",
-      status: "Active",
-      permissions: [...rolePermissions.User],
+      role: "user",
+      status: "active",
     });
     setShowModal(true);
   }
 
-  function openEditModal(user: User) {
-    if (!canEditAccount(user)) {
-      return;
-    }
+  function openEditModal(user: UserAccountItem) {
+    if (!canEditAccount(user)) return;
     setEditingUser(user);
+    setModalError("");
     setForm({
-      name: user.name,
+      fullName: user.fullName,
       email: user.email,
       phone: user.phone,
       role: user.role,
-      status: user.status,
-      permissions: [...user.permissions],
+      status: user.isActive ? "active" : "inactive",
     });
     setShowModal(true);
   }
 
-  function handleRoleChange(role: UserRole) {
-    if (!canManageStaff && !isCustomerAccountRole(role)) {
-      return;
+  async function handleDeleteUser(user: UserAccountItem) {
+    if (!canDelete || user.email === session?.email) return;
+    setErrorMsg("");
+    setFeedback("");
+    try {
+      await deleteUserAccount(user.id);
+      await refreshUsers();
+      setConfirmDeleteUserId(null);
+      setFeedback(`Account ${user.fullName} deleted.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to delete user account.");
     }
-    setForm((current) => ({
-      ...current,
-      role,
-      permissions: [...rolePermissions[role]],
-    }));
   }
 
-  function togglePermission(permission: Permission) {
-    if (!canManageRoles) {
-      return;
-    }
-    setForm((current) => ({
-      ...current,
-      permissions: current.permissions.includes(permission)
-        ? current.permissions.filter((item) => item !== permission)
-        : [...current.permissions, permission],
-    }));
-  }
-
-  function handleDeleteUser(user: User) {
-    if (!canDelete || user.email === session?.email) {
-      return;
-    }
-    setUsers((current) => current.filter((item) => item.id !== user.id));
-  }
-
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setModalError("");
+    setFeedback("");
 
-    const name = form.name.trim();
+    const fullName = form.fullName.trim();
     const email = form.email.trim().toLowerCase();
     const phone = form.phone.trim();
 
-    if (!name || !email || !phone) {
-      alert("All user information must be filled in.");
+    if (!fullName || !email || !phone) {
+      setModalError("Full name, email, and phone number are required.");
       return;
     }
 
-    if (!canManageStaff && !isCustomerAccountRole(form.role)) {
-      alert("Only Super Admin can assign staff or administrator roles.");
+    if (!canManageStaff && !isCustomerRole(form.role)) {
+      setModalError("Only Super Admin can assign staff or administrator roles.");
       return;
     }
 
-    const duplicateEmail = users.some(
-      (user) => user.email.toLowerCase() === email && user.id !== editingUser?.id,
-    );
-
-    if (duplicateEmail) {
-      alert("This email is already being used by another user.");
-      return;
+    setSubmitting(true);
+    try {
+      await saveUserAccount({
+        id: editingUser?.id,
+        fullName,
+        email,
+        phone,
+        role: form.role,
+        isActive: form.status === "active",
+      });
+      await refreshUsers();
+      setShowModal(false);
+      setFeedback(editingUser ? `Account ${fullName} updated.` : `Account ${fullName} created.`);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Unable to save user account.");
+    } finally {
+      setSubmitting(false);
     }
-
-    if (editingUser) {
-      setUsers((current) =>
-        current.map((user) =>
-          user.id === editingUser.id
-            ? {
-                ...user,
-                ...form,
-                name,
-                email,
-                phone,
-              }
-            : user,
-        ),
-      );
-    } else {
-      setUsers((current) => [
-        ...current,
-        {
-          id: Math.max(0, ...current.map((user) => user.id)) + 1,
-          ...form,
-          name,
-          email,
-          phone,
-        },
-      ]);
-    }
-
-    setShowModal(false);
   }
+
+  const effectivePermissions = rolePermissions[form.role] ?? rolePermissions.user;
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8] text-[#343A3D]">
@@ -324,8 +298,7 @@ export default function AdminUsersPage() {
       <div className="min-h-screen min-w-0 w-full md:ml-[210px] md:w-[calc(100%-210px)]">
         <AdminTopbar />
 
-        {/* Space for fixed Topbar */}
-        <div className="h-[60px] md:h-[50px]" />
+        <div className="h-[60px] md:h-[50px]" aria-hidden="true" />
 
         <main className="w-full min-w-0 px-4 pb-10 pt-6 sm:px-6 md:px-8 md:pb-16 md:pt-8">
           {/* Page Title */}
@@ -333,29 +306,39 @@ export default function AdminUsersPage() {
             <h1 className="font-heading text-2xl font-semibold text-[#192B35] sm:text-3xl">
               {canManageStaff ? "User & Role Management" : "Customer Account Management"}
             </h1>
-            <p className="mt-1 text-[13px] text-gray-500">
+            <p className="mt-1 text-[13px] text-[#615A50]">
               {canManageStaff
-                ? "Full control over customer, staff, admin, and superadmin accounts and permissions."
+                ? "Full control over customer, staff, admin, and superadmin accounts and role assignments."
                 : "View accounts and manage customer (User/Guest) profiles. Staff & Super Admin accounts are restricted to Super Admin."}
             </p>
           </section>
 
+          {feedback && (
+            <div
+              role="status"
+              className="mb-5 rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-4 py-3 text-xs font-medium text-[#35553A]"
+            >
+              {feedback}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mb-5 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-4 py-3 text-xs font-medium text-[#8F4339]"
+            >
+              {errorMsg}
+            </div>
+          )}
+
           {/* User Summary */}
           <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
-              {
-                label: "Total Users",
-                value: users.length,
-                color: "#C6A46A",
-              },
-              {
-                label: "Active Users",
-                value: activeUsers,
-                color: "#A5B1A0",
-              },
+              { label: "Total Users", value: loading ? "..." : users.length, color: "#C6A46A" },
+              { label: "Active Users", value: loading ? "..." : activeUsers, color: "#A5B1A0" },
               {
                 label: "Inactive Users",
-                value: inactiveUsers,
+                value: loading ? "..." : inactiveUsers,
                 color: "#C58A80",
               },
             ].map((item) => (
@@ -365,7 +348,7 @@ export default function AdminUsersPage() {
                 style={{ borderTop: `4px solid ${item.color}` }}
               >
                 <p className="font-heading text-3xl font-semibold text-[#192B35]">{item.value}</p>
-                <p className="mt-2 text-sm text-gray-600">{item.label}</p>
+                <p className="mt-2 text-sm text-[#575148]">{item.label}</p>
               </div>
             ))}
           </section>
@@ -373,8 +356,8 @@ export default function AdminUsersPage() {
           {/* User Table */}
           <section className="min-w-0 rounded-[20px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 sm:p-5 md:p-6">
             <div className="mb-6">
-              <h2 className="font-heading text-xl font-semibold text-[#192B35]">User List</h2>
-              <p className="mt-1 text-sm text-gray-500">
+              <h2 className="font-heading text-xl font-semibold text-[#192B35]">User Directory</h2>
+              <p className="mt-1 text-sm text-[#615A50]">
                 User account information and role-based access settings.
               </p>
             </div>
@@ -386,36 +369,29 @@ export default function AdminUsersPage() {
                 placeholder="Search name, email, or phone number..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="h-8 w-full rounded-lg border border-[#DED8CE] bg-white px-2 text-xs outline-none focus:border-[#C6A46A] sm:w-[245px]"
+                className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[260px]"
               />
 
-              <select
+              <SelectDropdown
+                ariaLabel="Filter by role"
                 value={filterRole}
-                onChange={(e) => setFilterRole(e.target.value)}
-                className="h-8 w-full rounded-lg border border-[#DED8CE] bg-white px-2 text-xs outline-none focus:border-[#C6A46A] sm:w-[130px]"
-              >
-                <option value="All">All Roles</option>
-                <option value="SuperAdmin">SuperAdmin</option>
-                <option value="Admin">Admin</option>
-                <option value="Receptionist">Receptionist</option>
-                <option value="Housekeeping">Housekeeping</option>
-                <option value="User">User</option>
-                <option value="Guest">Guest</option>
-              </select>
+                onChange={setFilterRole}
+                options={ROLE_FILTER_OPTIONS}
+                className="w-full sm:w-[175px]"
+              />
 
-              <select
+              <SelectDropdown
+                ariaLabel="Filter by status"
                 value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
-                className="h-8 w-full rounded-lg border border-[#DED8CE] bg-white px-2 text-xs outline-none focus:border-[#C6A46A] sm:w-[115px]"
-              >
-                <option value="All">All Statuses</option>
-                <option value="Active">Active</option>
-                <option value="Inactive">Inactive</option>
-              </select>
+                onChange={setFilterStatus}
+                options={STATUS_FILTER_OPTIONS}
+                className="w-full sm:w-[165px]"
+              />
 
               <button
+                type="button"
                 onClick={openAddModal}
-                className="h-8 w-full rounded-lg bg-[#C6A46A] px-3 py-2.5 text-xs font-medium text-[#192B35] transition hover:bg-[#B8955D] sm:ml-auto sm:w-auto"
+                className="min-h-[44px] w-full rounded-xl bg-[#C6A46A] px-5 py-2.5 text-sm font-semibold text-[#192B35] transition hover:bg-[#B8955D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#192B35] sm:ml-auto sm:w-auto"
               >
                 {canManageStaff ? "+ Add User" : "+ Add Customer"}
               </button>
@@ -424,7 +400,7 @@ export default function AdminUsersPage() {
             {/* Table */}
             <div className="w-full overflow-x-auto">
               <table className="w-full min-w-[780px] table-fixed text-left text-xs md:min-w-0">
-                <thead className="border-b border-[#E2D8C8] text-[10px] uppercase text-gray-500">
+                <thead className="border-b border-[#E2D8C8] text-[10px] uppercase text-[#615A50]">
                   <tr>
                     <th className="w-[6%] px-2 py-3 font-medium">No.</th>
                     <th className="w-[19%] px-2 py-3 font-medium">User Name</th>
@@ -437,54 +413,84 @@ export default function AdminUsersPage() {
                 </thead>
 
                 <tbody>
-                  {filteredUsers.length > 0 ? (
+                  {loading ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                        Loading users...
+                      </td>
+                    </tr>
+                  ) : filteredUsers.length > 0 ? (
                     filteredUsers.map((user, index) => {
                       const editable = canEditAccount(user);
+                      const confirming = confirmDeleteUserId === user.id;
 
                       return (
                         <tr key={user.id} className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]">
-                          <td className="px-2 py-4 text-gray-500">{index + 1}</td>
+                          <td className="px-2 py-4 text-[#615A50]">{index + 1}</td>
                           <td className="break-words px-2 py-4 font-semibold text-[#192B35]">
-                            {user.name}
+                            {user.fullName}
                           </td>
-                          <td className="break-all px-2 py-4 text-gray-600">{user.email}</td>
-                          <td className="px-2 py-4">{user.phone}</td>
+                          <td className="break-all px-2 py-4 text-[#575148]">{user.email}</td>
+                          <td className="px-2 py-4">{user.phone || "-"}</td>
                           <td className="px-2 py-4">
                             <span
-                              className={`inline-block rounded-full px-2 py-1 text-[10px] font-medium ${roleStyles[user.role]}`}
+                              className={`inline-block rounded-full px-2.5 py-1 text-[11px] font-medium ${roleStyles[user.role]}`}
                             >
-                              {user.role}
+                              {getRoleDisplayLabel(user.role)}
                             </span>
                           </td>
                           <td className="px-2 py-4">
                             <span
-                              className={`inline-block rounded-full px-2 py-1 text-[10px] font-medium ${statusStyles[user.status]}`}
+                              className={`inline-block rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                                user.isActive
+                                  ? "bg-[#E7EEE5] text-[#35553A]"
+                                  : "bg-[#F3E2DF] text-[#8F4339]"
+                              }`}
                             >
-                              {user.status}
+                              {user.isActive ? "Active" : "Inactive"}
                             </span>
                           </td>
                           <td className="px-2 py-4 text-center">
                             {editable ? (
-                              <div className="flex items-center justify-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(user)}
-                                  className="font-medium text-[#9A763D] hover:underline"
-                                >
-                                  Edit
-                                </button>
-                                {canDelete && user.email !== session?.email && (
+                              confirming ? (
+                                <div className="flex flex-col items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteUser(user)}
-                                    className="font-medium text-[#A15F55] hover:underline"
+                                    className="font-semibold text-[#8F4339] hover:underline"
                                   >
-                                    Delete
+                                    Confirm Delete
                                   </button>
-                                )}
-                              </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteUserId(null)}
+                                    className="text-[11px] text-[#615A50] hover:underline"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-center gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(user)}
+                                    className="font-medium text-[#785E33] hover:underline"
+                                  >
+                                    Edit
+                                  </button>
+                                  {canDelete && user.email !== session?.email && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteUserId(user.id)}
+                                      className="font-medium text-[#8F4339] hover:underline"
+                                    >
+                                      Delete
+                                    </button>
+                                  )}
+                                </div>
+                              )
                             ) : (
-                              <span className="text-[10px] text-gray-400">SuperAdmin only</span>
+                              <span className="text-[11px] text-[#6E655A]">Super Admin only</span>
                             )}
                           </td>
                         </tr>
@@ -492,8 +498,8 @@ export default function AdminUsersPage() {
                     })
                   ) : (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-gray-400">
-                        No users found.
+                      <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                        No users match your filter.
                       </td>
                     </tr>
                   )}
@@ -501,7 +507,7 @@ export default function AdminUsersPage() {
               </table>
             </div>
 
-            <p className="mt-4 text-xs text-gray-400">
+            <p className="mt-4 text-xs text-[#6E655A]">
               Showing {filteredUsers.length} of {users.length} users.
             </p>
           </section>
@@ -510,14 +516,22 @@ export default function AdminUsersPage() {
 
       {/* Add and Edit User Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="user-modal-title"
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4"
+        >
           <div className="my-auto max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[20px] bg-[#FFFDFA] p-5 shadow-xl sm:p-7">
             <div className="mb-6 flex items-center justify-between">
               <div>
-                <h2 className="font-heading text-2xl font-semibold text-[#192B35]">
+                <h2
+                  id="user-modal-title"
+                  className="font-heading text-2xl font-semibold text-[#192B35]"
+                >
                   {editingUser ? "Edit User" : canManageStaff ? "Add User" : "Add Customer"}
                 </h2>
-                <p className="mt-1 text-sm text-gray-500">
+                <p className="mt-1 text-sm text-[#615A50]">
                   Complete the account information and review role permissions.
                 </p>
               </div>
@@ -525,12 +539,29 @@ export default function AdminUsersPage() {
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="text-2xl text-gray-400 hover:text-gray-700"
-                aria-label="Close"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-2xl text-[#615A50] hover:bg-[#F5F0E8] hover:text-[#192B35]"
+                aria-label="Close modal"
               >
                 ×
               </button>
             </div>
+
+            {!editingUser && supabaseLive && (
+              <div className="mb-4 rounded-xl border border-[#E5D5B5] bg-[#FAF4E8] px-4 py-3 text-xs text-[#6F5528]">
+                Supabase live mode is active: new accounts register at{" "}
+                <code className="font-mono">/register</code> first, after which Super Admin can
+                promote or update their role here.
+              </div>
+            )}
+
+            {modalError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-3.5 py-2.5 text-xs font-medium text-[#8F4339]"
+              >
+                {modalError}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* Account Information */}
@@ -539,37 +570,42 @@ export default function AdminUsersPage() {
 
                 <div className="space-y-4">
                   <div>
-                    <label className="mb-2 block text-sm font-medium">Full Name</label>
+                    <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                      Full Name
+                    </label>
                     <input
                       required
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      value={form.fullName}
+                      onChange={(e) => setForm({ ...form, fullName: e.target.value })}
                       placeholder="Enter full name"
-                      className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-sm font-medium">Email</label>
+                    <label className="mb-2 block text-sm font-medium text-[#192B35]">Email</label>
                     <input
                       required
                       type="email"
+                      disabled={Boolean(editingUser && supabaseLive)}
                       value={form.email}
                       onChange={(e) => setForm({ ...form, email: e.target.value })}
                       placeholder="name@email.com"
-                      className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A] disabled:bg-[#F5F0E8] disabled:text-[#6E655A]"
                     />
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-sm font-medium">Phone Number</label>
+                    <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                      Phone Number
+                    </label>
                     <input
                       required
                       type="tel"
                       value={form.phone}
                       onChange={(e) => setForm({ ...form, phone: e.target.value })}
                       placeholder="Example: 081234567890"
-                      className="w-full rounded-lg border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
                     />
                   </div>
                 </div>
@@ -585,35 +621,29 @@ export default function AdminUsersPage() {
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-2 block text-sm font-medium">User Role</label>
-                    <select
+                    <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                      User Role
+                    </label>
+                    <SelectDropdown
+                      ariaLabel="Select user role"
                       value={form.role}
-                      onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-                      className="w-full rounded-lg border border-[#DED8CE] bg-white px-3 py-3 text-sm outline-none focus:border-[#C6A46A]"
-                    >
-                      {assignableRoles.map((roleOption) => (
-                        <option key={roleOption} value={roleOption}>
-                          {roleOption}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setForm({ ...form, role: val as RoleSlug })}
+                      options={assignableRoleOptions}
+                      buttonClassName="bg-white border-[#DED8CE]"
+                    />
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-sm font-medium">Account Status</label>
-                    <select
+                    <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                      Account Status
+                    </label>
+                    <SelectDropdown
+                      ariaLabel="Select account status"
                       value={form.status}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          status: e.target.value as UserStatus,
-                        })
-                      }
-                      className="w-full rounded-lg border border-[#DED8CE] bg-white px-3 py-3 text-sm outline-none focus:border-[#C6A46A]"
-                    >
-                      <option value="Active">Active</option>
-                      <option value="Inactive">Inactive</option>
-                    </select>
+                      onChange={(val) => setForm({ ...form, status: val as "active" | "inactive" })}
+                      options={ACCOUNT_STATUS_OPTIONS}
+                      buttonClassName="bg-white border-[#DED8CE]"
+                    />
                   </div>
                 </div>
               </div>
@@ -623,32 +653,35 @@ export default function AdminUsersPage() {
               {/* Access Permissions */}
               <div>
                 <div className="mb-3">
-                  <h3 className="text-sm font-semibold text-[#192B35]">User Access Permissions</h3>
-                  <p className="mt-1 text-xs text-gray-500">
+                  <h3 className="text-sm font-semibold text-[#192B35]">Role Access Capabilities</h3>
+                  <p className="mt-1 text-xs text-[#615A50]">
                     {canManageRoles
-                      ? "Select the menus and capabilities granted to this user."
+                      ? "Permissions shown automatically reflect the selected role policy in the backend."
                       : "System permission definitions are read-only for Admin and managed by Super Admin."}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF9F6] p-4 sm:grid-cols-2">
-                  {permissionOptions.map((permission) => (
-                    <label
-                      key={permission.id}
-                      className={`flex items-center gap-3 text-sm text-gray-700 ${
-                        canManageRoles ? "cursor-pointer" : "cursor-not-allowed opacity-75"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={!canManageRoles}
-                        checked={form.permissions.includes(permission.id)}
-                        onChange={() => togglePermission(permission.id)}
-                        className="h-4 w-4 accent-[#192B35]"
-                      />
-                      {permission.label}
-                    </label>
-                  ))}
+                  {permissionOptions.map((permission) => {
+                    const granted = effectivePermissions.includes(permission.id);
+                    return (
+                      <div key={permission.id} className="flex items-center gap-3 text-sm">
+                        <span
+                          aria-hidden="true"
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded border text-xs font-bold ${
+                            granted
+                              ? "border-[#192B35] bg-[#192B35] text-white"
+                              : "border-[#D5CEC2] bg-white text-transparent"
+                          }`}
+                        >
+                          ✓
+                        </span>
+                        <span className={granted ? "text-[#192B35]" : "text-[#8A8277]"}>
+                          {permission.label}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -657,16 +690,17 @@ export default function AdminUsersPage() {
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="rounded-lg border border-[#DED8CE] px-5 py-3 text-sm text-gray-600 hover:bg-[#F5F0E8]"
+                  className="min-h-[44px] rounded-xl border border-[#DED8CE] px-5 py-2.5 text-sm text-[#575148] hover:bg-[#F5F0E8]"
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#192B35] px-5 py-3 text-sm font-medium text-white hover:bg-[#304650]"
+                  disabled={submitting}
+                  className="min-h-[44px] rounded-xl bg-[#192B35] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#304650] disabled:opacity-60"
                 >
-                  {editingUser ? "Save Changes" : "Add User"}
+                  {submitting ? "Saving..." : editingUser ? "Save Changes" : "Add User"}
                 </button>
               </div>
             </form>

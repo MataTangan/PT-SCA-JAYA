@@ -1,117 +1,27 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Sidebar from "@/components/receptionist/Sidebar";
 import Topbar from "@/components/receptionist/Topbar";
+import SelectDropdown from "@/components/ui/SelectDropdown";
+import {
+  checkInReservation,
+  checkOutReservation,
+  formatRupiah,
+  formatShortDate,
+  listReservations,
+  listRooms,
+  useHotelRefreshSignal,
+  type ReservationItem,
+  type RoomUnitItem,
+} from "@/lib/hotelService";
 
-type StayStatus = "Confirmed" | "Checked-in" | "Completed";
-type RoomStatus = "Occupied" | "Reserved" | "Available" | "Dirty";
-
-type Stay = {
-  id: string;
-  guestName: string;
-  email: string;
-  phone: string;
-  roomType: string;
-  roomNumber: string;
-  checkIn: string;
-  checkOut: string;
-  guests: number;
-  status: StayStatus;
-  roomPrice: number;
-  nights: number;
-  additionalCost: number;
-};
-
-type Room = {
-  number: string;
-  type: string;
-  status: RoomStatus;
-};
-
-// DUMMY RESERVATION DATA
-const initialStays: Stay[] = [
-  {
-    id: "RSV-001",
-    guestName: "Andi Pratama",
-    email: "andi@email.com",
-    phone: "081234567890",
-    roomType: "Deluxe Room",
-    roomNumber: "D-201",
-    checkIn: "2026-11-09",
-    checkOut: "2026-11-11",
-    guests: 2,
-    status: "Confirmed",
-    roomPrice: 450000,
-    nights: 2,
-    additionalCost: 50000,
-  },
-  {
-    id: "RSV-003",
-    guestName: "Budi Santoso",
-    email: "budi@email.com",
-    phone: "082345678901",
-    roomType: "Suite Room",
-    roomNumber: "SU-301",
-    checkIn: "2026-11-08",
-    checkOut: "2026-11-10",
-    guests: 2,
-    status: "Checked-in",
-    roomPrice: 750000,
-    nights: 2,
-    additionalCost: 100000,
-  },
-  {
-    id: "RSV-005",
-    guestName: "Rizky Maulana",
-    email: "rizky@email.com",
-    phone: "085678901234",
-    roomType: "Superior Room",
-    roomNumber: "S-108",
-    checkIn: "2026-11-09",
-    checkOut: "2026-11-12",
-    guests: 2,
-    status: "Confirmed",
-    roomPrice: 350000,
-    nights: 3,
-    additionalCost: 0,
-  },
+const STATUS_FILTER_OPTIONS = [
+  { value: "all", label: "All Active & Completed" },
+  { value: "confirmed", label: "Awaiting Check-in" },
+  { value: "checked_in", label: "Currently Staying" },
+  { value: "completed", label: "Completed" },
 ];
-
-// DUMMY ROOM DATA
-const initialRooms: Room[] = [
-  { number: "S-101", type: "Superior", status: "Available" },
-  { number: "S-102", type: "Superior", status: "Available" },
-  { number: "S-103", type: "Superior", status: "Dirty" },
-  { number: "S-104", type: "Superior", status: "Available" },
-  { number: "S-105", type: "Superior", status: "Available" },
-  { number: "S-108", type: "Superior", status: "Reserved" },
-
-  { number: "D-201", type: "Deluxe", status: "Reserved" },
-  { number: "D-202", type: "Deluxe", status: "Occupied" },
-  { number: "D-203", type: "Deluxe", status: "Available" },
-  { number: "D-204", type: "Deluxe", status: "Dirty" },
-  { number: "D-205", type: "Deluxe", status: "Available" },
-
-  { number: "SU-301", type: "Suite", status: "Occupied" },
-  { number: "SU-302", type: "Suite", status: "Available" },
-];
-
-// CURRENCY FORMAT
-const formatRupiah = (amount: number) =>
-  new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0,
-  }).format(amount);
-
-// DATE FORMAT
-const formatDate = (date: string) =>
-  new Date(`${date}T00:00:00`).toLocaleDateString("en-US", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
 
 const emptySubscribe = () => () => {};
 
@@ -125,121 +35,144 @@ function getFormattedToday() {
 }
 
 export default function CheckInOutPage() {
-  const [stays, setStays] = useState<Stay[]>(initialStays);
-  const [rooms, setRooms] = useState<Room[]>(initialRooms);
+  const refreshSignal = useHotelRefreshSignal();
+  const [reservations, setReservations] = useState<ReservationItem[]>([]);
+  const [rooms, setRooms] = useState<RoomUnitItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState("");
 
-  const [selectedStay, setSelectedStay] = useState<Stay | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("All");
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [modalError, setModalError] = useState("");
+  const [modalFeedback, setModalFeedback] = useState("");
+  const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
+
   const currentDate = useSyncExternalStore(emptySubscribe, getFormattedToday, () => "");
 
-  // SEARCH AND FILTER
+  useEffect(() => {
+    let cancelled = false;
+
+    Promise.all([listReservations(), listRooms()])
+      .then(([resRows, roomRows]) => {
+        if (cancelled) return;
+        setReservations(resRows);
+        setRooms(roomRows);
+        setErrorMsg("");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Failed to load stays and rooms.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSignal]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setSelectedId(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedId]);
+
+  const stayCandidates = useMemo(
+    () =>
+      reservations.filter(
+        (r) => r.status === "confirmed" || r.status === "checked_in" || r.status === "completed",
+      ),
+    [reservations],
+  );
+
   const filteredStays = useMemo(() => {
-    return stays.filter((stay) => {
-      const keyword = search.toLowerCase();
-
+    const keyword = search.trim().toLowerCase();
+    return stayCandidates.filter((stay) => {
+      const roomNumbers = stay.allocatedRooms.map((r) => r.roomNumber.toLowerCase()).join(" ");
       const matchesSearch =
-        stay.id.toLowerCase().includes(keyword) ||
+        !keyword ||
+        stay.reservationCode.toLowerCase().includes(keyword) ||
         stay.guestName.toLowerCase().includes(keyword) ||
-        stay.roomNumber.toLowerCase().includes(keyword);
-
-      const matchesStatus = filterStatus === "All" || stay.status === filterStatus;
-
+        roomNumbers.includes(keyword);
+      const matchesStatus = filterStatus === "all" || stay.status === filterStatus;
       return matchesSearch && matchesStatus;
     });
-  }, [stays, search, filterStatus]);
+  }, [stayCandidates, search, filterStatus]);
 
-  // ROOM STATUS SUMMARY
-  const totalOccupied = rooms.filter((room) => room.status === "Occupied").length;
+  const selectedStay = useMemo(
+    () => reservations.find((r) => r.id === selectedId) ?? null,
+    [reservations, selectedId],
+  );
 
-  const totalReserved = rooms.filter((room) => room.status === "Reserved").length;
+  const activeRooms = rooms.filter((r) => r.isActive);
+  const totalOccupied = activeRooms.filter((r) => r.occupancyStatus === "occupied").length;
+  const totalReserved = activeRooms.filter((r) => r.occupancyStatus === "reserved").length;
+  const totalAvailable = activeRooms.filter(
+    (r) => r.occupancyStatus === "available" && r.housekeepingStatus === "clean",
+  ).length;
+  const totalDirty = activeRooms.filter((r) => r.housekeepingStatus !== "clean").length;
 
-  const totalAvailable = rooms.filter((room) => room.status === "Available").length;
+  async function reloadAll() {
+    const [resRows, roomRows] = await Promise.all([listReservations(), listRooms()]);
+    setReservations(resRows);
+    setRooms(roomRows);
+  }
 
-  const totalDirty = rooms.filter((room) => room.status === "Dirty").length;
-
-  // CHECK-IN CONFIRMATION
-  const handleCheckIn = (id: string) => {
-    const stay = stays.find((item) => item.id === id);
-
-    if (!stay || stay.status !== "Confirmed") return;
-
-    setStays((previous) =>
-      previous.map((item) => (item.id === id ? { ...item, status: "Checked-in" } : item)),
-    );
-
-    setRooms((previous) =>
-      previous.map((room) =>
-        room.number === stay.roomNumber ? { ...room, status: "Occupied" } : room,
-      ),
-    );
-
-    setSelectedStay({
-      ...stay,
-      status: "Checked-in",
-    });
-  };
-
-  // CHECK-OUT CONFIRMATION
-  const handleCheckOut = (id: string) => {
-    const stay = stays.find((item) => item.id === id);
-
-    if (!stay || stay.status !== "Checked-in") return;
-
-    const confirmed = window.confirm(`Has the check-out for ${stay.guestName} been completed?`);
-
-    if (!confirmed) return;
-
-    setStays((previous) =>
-      previous.map((item) => (item.id === id ? { ...item, status: "Completed" } : item)),
-    );
-
-    setRooms((previous) =>
-      previous.map((room) =>
-        room.number === stay.roomNumber ? { ...room, status: "Dirty" } : room,
-      ),
-    );
-
-    setSelectedStay({
-      ...stay,
-      status: "Completed",
-    });
-  };
-
-  // RESERVATION STATUS COLORS
-  const getStatusStyle = (status: StayStatus) => {
-    switch (status) {
-      case "Confirmed":
-        return "bg-blue-50 text-blue-700";
-      case "Checked-in":
-        return "bg-green-50 text-green-700";
-      case "Completed":
-        return "bg-gray-100 text-gray-600";
-      default:
-        return "bg-gray-100 text-gray-600";
+  async function handleCheckIn(id: string) {
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await checkInReservation(id);
+      await reloadAll();
+      setModalFeedback("Guest checked in successfully. Physical room marked Occupied.");
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Check-in failed.");
+    } finally {
+      setActionBusy(false);
     }
-  };
+  }
 
-  // ROOM STATUS COLORS
-  const roomStatusStyle: Record<RoomStatus, string> = {
-    Occupied: "bg-[#192B35] text-white",
-    Reserved: "bg-[#C6A46A] text-white",
-    Available: "bg-[#A5B1A0] text-[#192B35]",
-    Dirty: "bg-[#EED4CE] text-[#192B35]",
-  };
+  async function handleCheckOut(id: string) {
+    setActionBusy(true);
+    setModalError("");
+    setModalFeedback("");
+    try {
+      await checkOutReservation(id);
+      await reloadAll();
+      setConfirmCheckOutOpen(false);
+      setModalFeedback(
+        "Check-out complete. Physical room marked Dirty and assigned to Housekeeping.",
+      );
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Check-out failed.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
 
-  // ROOM STATUS LABELS
-  const roomStatusLabel: Record<RoomStatus, string> = {
-    Occupied: "Occupied",
-    Reserved: "Reserved",
-    Available: "Available",
-    Dirty: "Needs Cleaning",
-  };
-
-  // TOTAL BILL
-  const selectedTotal = selectedStay
-    ? selectedStay.roomPrice * selectedStay.nights + selectedStay.additionalCost
-    : 0;
+  function getRoomBadge(room: RoomUnitItem): { label: string; style: string } {
+    if (room.housekeepingStatus !== "clean") {
+      return {
+        label: room.housekeepingStatus === "cleaning" ? "Cleaning" : "Needs Cleaning",
+        style: "bg-[#F3DAD5] text-[#9F3D31]",
+      };
+    }
+    if (room.occupancyStatus === "occupied") {
+      return { label: "Occupied", style: "bg-[#192B35] text-white" };
+    }
+    if (room.occupancyStatus === "reserved") {
+      return { label: "Reserved", style: "bg-[#C6A46A] text-[#192B35]" };
+    }
+    return { label: "Available", style: "bg-[#E2E9E0] text-[#35553A]" };
+  }
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8] text-[#343A3D]">
@@ -248,138 +181,153 @@ export default function CheckInOutPage() {
       <div className="min-h-screen min-w-0 w-full md:ml-[210px] md:w-[calc(100%-210px)]">
         <Topbar />
 
-        {/* SPACING FOR FIXED TOPBAR */}
-        <div className="h-[60px] md:h-[50px]" aria-hidden="true" />
+        <div className="h-[60px] md:h-[56px]" aria-hidden="true" />
 
         <main className="w-full min-w-0 space-y-7 px-4 pb-10 pt-5 sm:space-y-8 sm:px-6 md:px-8 md:pb-16 md:pt-6">
           {/* WELCOME SECTION */}
           <section className="min-w-0 rounded-2xl bg-[#192B35] p-5 text-white sm:rounded-3xl sm:p-7">
-            <section>
-              <h1 className="font-heading text-2xl font-semibold text-[#C6A46A] sm:text-3xl">
-                Check-in & Check-out
-              </h1>
-
-              <p className="mt-1 text-xs text-gray-300 sm:text-sm">{currentDate}</p>
-            </section>
+            <h1 className="font-heading text-2xl font-semibold text-[#E5CC9F] sm:text-3xl">
+              Check-in &amp; Check-out
+            </h1>
+            <p className="mt-1 text-xs text-gray-300 sm:text-sm">{currentDate}</p>
 
             <h2 className="mt-4 font-heading text-xl font-semibold sm:text-3xl">
               Manage Guest Arrivals and Departures
             </h2>
 
-            <p className="mt-2 max-w-2xl text-xs leading-6 text-white/70 sm:text-sm">
-              Monitor guest information, manage check-in, and complete check-out easily through this
-              page.
+            <p className="mt-2 max-w-2xl text-xs leading-6 text-white/80 sm:text-sm">
+              Check-in requires an allocated clean room. Check-out automatically creates a cleaning
+              task for Housekeeping.
             </p>
           </section>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              {errorMsg}
+            </div>
+          )}
 
           {/* RESERVATION LIST */}
           <section className="min-w-0">
             <div className="mb-3">
               <h2 className="font-heading text-xl font-semibold text-[#192B35] sm:text-3xl">
-                Check-in & Check-out List
+                Check-in &amp; Check-out List
               </h2>
             </div>
 
             <div className="min-w-0 overflow-hidden rounded-2xl border border-[#E7E0D5] bg-white shadow-sm sm:rounded-3xl">
-              <div className="p-3 sm:p-6">
+              <div className="p-4 sm:p-6">
                 {/* SEARCH AND FILTER */}
-                <div className="mb-5 flex min-w-0 flex-col gap-2 sm:flex-row">
+                <div className="mb-5 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
                   <input
                     type="text"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Search by booking code, guest name, or room number..."
-                    className="h-9 w-full min-w-0 flex-1 rounded-lg border border-gray-200 px-3 text-xs outline-none transition focus:border-[#C6A46A] sm:h-8 sm:text-xs"
+                    className="h-11 w-full min-w-0 flex-1 rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm text-[#192B35] outline-none transition focus:border-[#C6A46A]"
                   />
 
-                  <select
-                    value={filterStatus}
-                    onChange={(event) => setFilterStatus(event.target.value)}
-                    className="h-9 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-3 text-xs outline-none focus:border-[#C6A46A] sm:h-8 sm:w-48 sm:text-xs"
-                  >
-                    <option value="All">All Statuses</option>
-                    <option value="Confirmed">Awaiting Check-in</option>
-                    <option value="Checked-in">Currently Staying</option>
-                    <option value="Completed">Checked Out</option>
-                  </select>
+                  <div className="w-full sm:w-56">
+                    <SelectDropdown
+                      value={filterStatus}
+                      onChange={setFilterStatus}
+                      options={STATUS_FILTER_OPTIONS}
+                      ariaLabel="Filter check-in and check-out list"
+                    />
+                  </div>
                 </div>
 
                 {/* TABLE */}
                 <div className="w-full min-w-0 overflow-x-auto">
-                  <table className="w-full min-w-[850px] text-left">
+                  <table className="w-full min-w-[760px] text-left text-xs">
                     <thead>
-                      <tr className="border-b border-gray-100 text-[10px] uppercase tracking-wider text-gray-500 sm:text-[10px]">
-                        <th className="px-4 py-4 font-medium">Booking Code</th>
-                        <th className="px-4 py-4 font-medium">Guest Name</th>
-                        <th className="px-4 py-4 font-medium">Room</th>
-                        <th className="px-4 py-4 font-medium">Check-in</th>
-                        <th className="px-4 py-4 font-medium">Check-out</th>
-                        <th className="px-4 py-4 font-medium">Status</th>
-                        <th className="px-6 py-4 text-center font-medium">Actions</th>
+                      <tr className="border-b border-gray-200 bg-[#FAF8F4] text-[11px] uppercase tracking-wider text-gray-600">
+                        <th className="px-4 py-3.5 font-medium">Booking Code</th>
+                        <th className="px-4 py-3.5 font-medium">Guest Name</th>
+                        <th className="px-4 py-3.5 font-medium">Room Unit</th>
+                        <th className="px-4 py-3.5 font-medium">Check-in</th>
+                        <th className="px-4 py-3.5 font-medium">Check-out</th>
+                        <th className="px-4 py-3.5 font-medium">Status</th>
+                        <th className="px-4 py-3.5 text-center font-medium">Actions</th>
                       </tr>
                     </thead>
 
-                    <tbody>
-                      {filteredStays.map((stay) => (
-                        <tr
-                          key={stay.id}
-                          className="border-b border-gray-50 transition hover:bg-[#FAF8F4]"
-                        >
-                          <td className="px-4 py-5 text-[11px] font-semibold text-[#192B35]">
-                            {stay.id}
-                          </td>
+                    <tbody className="divide-y divide-gray-100">
+                      {!loading &&
+                        filteredStays.map((stay) => (
+                          <tr key={stay.id} className="transition hover:bg-[#FAF8F4]">
+                            <td className="px-4 py-4 font-semibold text-[#192B35]">
+                              {stay.reservationCode}
+                            </td>
 
-                          <td className="px-4 py-5">
-                            <p className="text-[11px] font-medium text-[#192B35]">
-                              {stay.guestName}
-                            </p>
-                            <p className="mt-1 text-[11px] text-gray-400">{stay.guests} guests</p>
-                          </td>
+                            <td className="px-4 py-4">
+                              <p className="font-medium text-[#192B35]">{stay.guestName}</p>
+                              <p className="mt-0.5 text-[11px] text-gray-500">
+                                {stay.adults + stay.children} guests
+                              </p>
+                            </td>
 
-                          <td className="px-4 py-5">
-                            <p className="text-[11px] font-medium text-[#192B35]">
-                              {stay.roomNumber}
-                            </p>
-                            <p className="mt-1 text-[11px] text-gray-400">{stay.roomType}</p>
-                          </td>
+                            <td className="px-4 py-4">
+                              <p className="font-medium text-[#192B35]">
+                                {stay.allocatedRooms.length > 0
+                                  ? stay.allocatedRooms.map((r) => `#${r.roomNumber}`).join(", ")
+                                  : "Not Allocated"}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-gray-500">
+                                {stay.roomTypeName}
+                              </p>
+                            </td>
 
-                          <td className="px-4 py-5 text-[11px] text-gray-600">
-                            {formatDate(stay.checkIn)}
-                          </td>
+                            <td className="whitespace-nowrap px-4 py-4 text-gray-700">
+                              {formatShortDate(stay.checkInDate)}
+                            </td>
 
-                          <td className="px-4 py-5 text-[11px] text-gray-600">
-                            {formatDate(stay.checkOut)}
-                          </td>
+                            <td className="whitespace-nowrap px-4 py-4 text-gray-700">
+                              {formatShortDate(stay.checkOutDate)}
+                            </td>
 
-                          <td className="px-4 py-5">
-                            <span
-                              className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-medium ${getStatusStyle(
-                                stay.status,
-                              )}`}
-                            >
-                              {stay.status === "Confirmed"
-                                ? "Awaiting Check-in"
-                                : stay.status === "Checked-in"
-                                  ? "Currently Staying"
-                                  : "Completed"}
-                            </span>
-                          </td>
+                            <td className="px-4 py-4">
+                              <span
+                                className={`whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold ${
+                                  stay.status === "confirmed"
+                                    ? "bg-[#DCE7F2] text-[#284E73]"
+                                    : stay.status === "checked_in"
+                                      ? "bg-[#E2E9E0] text-[#35553A]"
+                                      : "bg-[#EEEAE3] text-[#4C4943]"
+                                }`}
+                              >
+                                {stay.status === "confirmed"
+                                  ? "Awaiting Check-in"
+                                  : stay.status === "checked_in"
+                                    ? "Currently Staying"
+                                    : "Completed"}
+                              </span>
+                            </td>
 
-                          <td className="px-6 py-5 text-center">
-                            <button
-                              onClick={() => setSelectedStay(stay)}
-                              className="rounded-lg bg-[#192B35] px-3 py-2 text-[11px] font-medium text-white transition hover:bg-[#34464E]"
-                            >
-                              Details
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                            <td className="px-4 py-4 text-center">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedId(stay.id);
+                                  setModalError("");
+                                  setModalFeedback("");
+                                  setConfirmCheckOutOpen(false);
+                                }}
+                                className="min-h-[40px] rounded-lg bg-[#192B35] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#34464E]"
+                              >
+                                Details
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
 
-                      {filteredStays.length === 0 && (
+                      {!loading && filteredStays.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="px-4 py-12 text-center text-sm text-gray-400">
-                            No reservations found.
+                          <td colSpan={7} className="px-4 py-12 text-center text-sm text-gray-500">
+                            No confirmed, checked-in, or completed reservations found.
                           </td>
                         </tr>
                       )}
@@ -398,81 +346,43 @@ export default function CheckInOutPage() {
               </h2>
             </div>
 
-            {/* ROOM STATUS SUMMARY */}
-            <div className="mb-3 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
-              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#192B35] bg-white p-3 shadow-sm sm:p-4">
-                <p className="text-xs text-gray-500">Occupied</p>
-                <p className="mt-1 text-xl font-semibold text-[#192B35] sm:text-2xl">
-                  {totalOccupied}
-                </p>
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#192B35] bg-white p-4 shadow-sm">
+                <p className="text-xs text-gray-600">Occupied</p>
+                <p className="mt-1 text-2xl font-semibold text-[#192B35]">{totalOccupied}</p>
               </div>
 
-              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#C6A46A] bg-white p-3 shadow-sm sm:p-4">
-                <p className="text-xs text-gray-500">Reserved</p>
-                <p className="mt-1 text-xl font-semibold text-[#A27D3D] sm:text-2xl">
-                  {totalReserved}
-                </p>
+              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#C6A46A] bg-white p-4 shadow-sm">
+                <p className="text-xs text-gray-600">Reserved</p>
+                <p className="mt-1 text-2xl font-semibold text-[#785E33]">{totalReserved}</p>
               </div>
 
-              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#A5B1A0] bg-white p-3 shadow-sm sm:p-4">
-                <p className="text-xs text-gray-500">Ready for Use</p>
-                <p className="mt-1 text-xl font-semibold text-[#52634F] sm:text-2xl">
-                  {totalAvailable}
-                </p>
+              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#A5B1A0] bg-white p-4 shadow-sm">
+                <p className="text-xs text-gray-600">Ready for Use</p>
+                <p className="mt-1 text-2xl font-semibold text-[#35553A]">{totalAvailable}</p>
               </div>
 
-              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#EED4CE] bg-white p-3 shadow-sm sm:p-4">
-                <p className="text-xs text-gray-500">Needs Cleaning</p>
-                <p className="mt-1 text-xl font-semibold text-[#A65F54] sm:text-2xl">
-                  {totalDirty}
-                </p>
+              <div className="min-w-0 rounded-xl border border-[#E7E0D5] border-t-4 border-t-[#C9897E] bg-white p-4 shadow-sm">
+                <p className="text-xs text-gray-600">Needs Cleaning</p>
+                <p className="mt-1 text-2xl font-semibold text-[#9F3D31]">{totalDirty}</p>
               </div>
             </div>
 
-            {/* ROOM LIST */}
-            <div className="min-w-0 rounded-2xl border border-[#E7E0D5] bg-white p-3 shadow-sm sm:rounded-3xl sm:p-6">
-              {/* ROOM CARDS */}
+            <div className="min-w-0 rounded-2xl border border-[#E7E0D5] bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                {rooms.map((room) => (
-                  <div
-                    key={room.number}
-                    className={`flex min-h-[100px] min-w-0 flex-col items-center justify-center rounded-xl p-3 text-center transition duration-200 hover:-translate-y-1 hover:shadow-md sm:min-h-[105px] sm:rounded-2xl ${
-                      roomStatusStyle[room.status]
-                    }`}
-                  >
-                    <p className="text-lg font-bold sm:text-xl">{room.number}</p>
-
-                    <p className="mt-1 text-xs opacity-80">{room.type}</p>
-
-                    <p className="mt-2 text-[10px] font-medium leading-4 sm:text-xs">
-                      {roomStatusLabel[room.status]}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              {/* LEGEND */}
-              <div className="mt-6 border-t border-gray-100 pt-5">
-                <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-400">
-                  Status Legend
-                </p>
-
-                <div className="flex flex-wrap gap-x-5 gap-y-3">
-                  {[
-                    { label: "Occupied", color: "#192B35" },
-                    { label: "Reserved", color: "#C6A46A" },
-                    { label: "Ready for Use", color: "#A5B1A0" },
-                    { label: "Needs Cleaning", color: "#EED4CE" },
-                  ].map((item) => (
-                    <div key={item.label} className="flex items-center gap-2">
-                      <span
-                        className="h-3.5 w-3.5 shrink-0 rounded"
-                        style={{ backgroundColor: item.color }}
-                      />
-                      <span className="text-xs text-gray-500">{item.label}</span>
+                {activeRooms.map((room) => {
+                  const badge = getRoomBadge(room);
+                  return (
+                    <div
+                      key={room.id}
+                      className={`flex min-h-[100px] min-w-0 flex-col items-center justify-center rounded-xl p-3 text-center transition duration-200 hover:-translate-y-0.5 hover:shadow-md sm:rounded-2xl ${badge.style}`}
+                    >
+                      <p className="text-lg font-bold sm:text-xl">{room.roomNumber}</p>
+                      <p className="mt-0.5 text-xs opacity-85">{room.roomTypeName}</p>
+                      <p className="mt-1.5 text-[11px] font-semibold">{badge.label}</p>
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             </div>
           </section>
@@ -481,162 +391,162 @@ export default function CheckInOutPage() {
 
       {/* RESERVATION DETAILS MODAL */}
       {selectedStay && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4">
-          <div className="my-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:rounded-3xl sm:p-7">
-            {/* MODAL HEADER */}
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/45 p-3 sm:p-4"
+          onClick={() => setSelectedId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="my-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:rounded-3xl sm:p-7"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex min-w-0 items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-xs font-medium uppercase tracking-wider text-[#C6A46A]">
-                  Reservation Details
+                <p className="text-xs font-medium uppercase tracking-wider text-[#785E33]">
+                  Front Desk Check-in / Check-out
                 </p>
-
                 <h2 className="mt-2 break-words font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
                   {selectedStay.guestName}
                 </h2>
-
-                <p className="mt-1 text-sm text-gray-400">{selectedStay.id}</p>
+                <p className="mt-1 text-sm text-gray-500">{selectedStay.reservationCode}</p>
               </div>
 
               <button
-                onClick={() => setSelectedStay(null)}
-                className="shrink-0 rounded-full px-3 py-1 text-xl text-gray-400 hover:bg-gray-100"
+                type="button"
+                onClick={() => setSelectedId(null)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-2xl text-gray-500 hover:bg-gray-100"
                 aria-label="Close details"
               >
                 ×
               </button>
             </div>
 
-            {/* GUEST AND ROOM INFORMATION */}
+            {modalFeedback && (
+              <div
+                role="status"
+                className="mt-4 rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-4 py-3 text-xs font-medium text-[#35553A]"
+              >
+                {modalFeedback}
+              </div>
+            )}
+
+            {modalError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+              >
+                {modalError}
+              </div>
+            )}
+
             <div className="mt-5 grid min-w-0 grid-cols-1 gap-3 sm:mt-6 sm:grid-cols-2 sm:gap-4">
               <div className="min-w-0 rounded-xl bg-[#F8F6F1] p-4 sm:rounded-2xl sm:p-5">
                 <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Guest Information</h3>
-
-                <p className="text-xs text-gray-500">Name</p>
-                <p className="mt-1 break-words text-sm font-medium text-[#192B35]">
-                  {selectedStay.guestName}
-                </p>
-
-                <p className="mt-3 text-xs text-gray-500">Email</p>
-                <p className="mt-1 break-all text-sm text-[#192B35]">{selectedStay.email}</p>
-
+                <p className="text-xs text-gray-500">Email</p>
+                <p className="mt-1 break-all text-sm text-[#192B35]">{selectedStay.guestEmail}</p>
                 <p className="mt-3 text-xs text-gray-500">Phone Number</p>
-                <p className="mt-1 break-words text-sm text-[#192B35]">{selectedStay.phone}</p>
-
-                <p className="mt-3 text-xs text-gray-500">Number of Guests</p>
-                <p className="mt-1 text-sm text-[#192B35]">{selectedStay.guests} guests</p>
+                <p className="mt-1 text-sm text-[#192B35]">{selectedStay.guestPhone}</p>
+                <p className="mt-3 text-xs text-gray-500">Guests</p>
+                <p className="mt-1 text-sm text-[#192B35]">
+                  {selectedStay.adults} adults
+                  {selectedStay.children > 0 ? `, ${selectedStay.children} children` : ""}
+                </p>
               </div>
 
               <div className="min-w-0 rounded-xl bg-[#F8F6F1] p-4 sm:rounded-2xl sm:p-5">
                 <h3 className="mb-3 text-sm font-semibold text-[#192B35]">Room Information</h3>
-
                 <p className="text-xs text-gray-500">Room Type</p>
-                <p className="mt-1 break-words text-sm font-medium text-[#192B35]">
-                  {selectedStay.roomType}
+                <p className="mt-1 text-sm font-medium text-[#192B35]">
+                  {selectedStay.roomTypeName}
                 </p>
-
-                <p className="mt-3 text-xs text-gray-500">Room Number</p>
-                <p className="mt-1 text-sm text-[#192B35]">{selectedStay.roomNumber}</p>
-
-                <p className="mt-3 text-xs text-gray-500">Check-in Date</p>
-                <p className="mt-1 text-sm text-[#192B35]">{formatDate(selectedStay.checkIn)}</p>
-
-                <p className="mt-3 text-xs text-gray-500">Check-out Date</p>
-                <p className="mt-1 text-sm text-[#192B35]">{formatDate(selectedStay.checkOut)}</p>
+                <p className="mt-3 text-xs text-gray-500">Allocated Unit(s)</p>
+                <p className="mt-1 text-sm font-semibold text-[#192B35]">
+                  {selectedStay.allocatedRooms.length > 0
+                    ? selectedStay.allocatedRooms
+                        .map((r) => `#${r.roomNumber} (${r.housekeepingStatus})`)
+                        .join(", ")
+                    : "Not Allocated"}
+                </p>
+                <p className="mt-3 text-xs text-gray-500">Dates</p>
+                <p className="mt-1 text-sm text-[#192B35]">
+                  {formatShortDate(selectedStay.checkInDate)} →{" "}
+                  {formatShortDate(selectedStay.checkOutDate)}
+                </p>
               </div>
             </div>
 
-            {/* BILLING DETAILS */}
             <div className="mt-4 rounded-xl border border-[#E7E0D5] p-4 sm:mt-6 sm:rounded-2xl sm:p-5">
-              <h3 className="text-sm font-semibold text-[#192B35]">Billing Details</h3>
-
-              <div className="mt-4 space-y-3 text-xs sm:text-sm">
-                <div className="flex justify-between gap-4 text-gray-500">
-                  <span>Room rate per night</span>
-                  <span className="text-right">{formatRupiah(selectedStay.roomPrice)}</span>
-                </div>
-
-                <div className="flex justify-between gap-4 text-gray-500">
-                  <span>Length of Stay</span>
-                  <span className="shrink-0">{selectedStay.nights} nights</span>
-                </div>
-
-                <div className="flex justify-between gap-4 text-gray-500">
-                  <span>Additional charges</span>
-                  <span className="text-right">{formatRupiah(selectedStay.additionalCost)}</span>
-                </div>
-
-                <div className="border-t border-dashed border-gray-200 pt-3">
-                  <div className="flex justify-between gap-4 font-semibold text-[#192B35]">
-                    <span>Total Bill</span>
-                    <span className="text-right">{formatRupiah(selectedTotal)}</span>
-                  </div>
-                </div>
+              <div className="flex justify-between gap-4 text-sm font-semibold text-[#192B35]">
+                <span>Total Bill ({selectedStay.nights} nights)</span>
+                <span>{formatRupiah(selectedStay.totalAmount)}</span>
               </div>
+              <p className="mt-1 text-xs text-gray-600">
+                Payment Status:{" "}
+                <strong className="capitalize">{selectedStay.payment?.status ?? "unpaid"}</strong>
+              </p>
             </div>
 
-            {/* ROOM STATUS */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#F8F6F1] p-4">
-              <span className="text-xs text-gray-500 sm:text-sm">Room Status</span>
-
-              {(() => {
-                const room = rooms.find((item) => item.number === selectedStay.roomNumber);
-
-                const status = room?.status ?? "Available";
-
-                return (
-                  <span
-                    className={`rounded-full px-3 py-1.5 text-xs font-semibold ${roomStatusStyle[status]}`}
-                  >
-                    {roomStatusLabel[status]}
-                  </span>
-                );
-              })()}
-            </div>
-
-            {/* ACTION BUTTONS */}
             <div className="mt-5">
-              {selectedStay.status === "Confirmed" && (
-                <div>
-                  <p className="mb-3 text-xs leading-5 text-gray-500 sm:text-sm">
-                    Please make sure the guest and room details are correct before confirming
-                    check-in.
-                  </p>
-
-                  <button
-                    onClick={() => handleCheckIn(selectedStay.id)}
-                    className="w-full rounded-xl bg-[#192B35] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#34464E]"
-                  >
-                    Confirm Check-in
-                  </button>
-                </div>
+              {selectedStay.status === "confirmed" && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => handleCheckIn(selectedStay.id)}
+                  className="min-h-[48px] w-full rounded-xl bg-[#192B35] px-5 text-sm font-semibold text-[#E5CC9F] transition hover:bg-[#34464E] disabled:opacity-50"
+                >
+                  {actionBusy ? "Processing Check-in..." : "Confirm Check-in"}
+                </button>
               )}
 
-              {selectedStay.status === "Checked-in" && (
-                <div>
-                  <p className="mb-3 text-xs leading-5 text-gray-500 sm:text-sm">
-                    Please review the bill before completing the check-out process.
-                  </p>
-
+              {selectedStay.status === "checked_in" &&
+                (!confirmCheckOutOpen ? (
                   <button
-                    onClick={() => handleCheckOut(selectedStay.id)}
-                    className="w-full rounded-xl bg-[#C6A46A] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#AE8D55]"
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setConfirmCheckOutOpen(true)}
+                    className="min-h-[48px] w-full rounded-xl bg-[#C6A46A] px-5 text-sm font-semibold text-[#192B35] transition hover:bg-[#D5B77F]"
                   >
-                    Confirm Check-out
+                    Process Check-out
                   </button>
-                </div>
-              )}
+                ) : (
+                  <div className="rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-4">
+                    <p className="text-xs font-semibold text-[#192B35] sm:text-sm">
+                      Confirm check-out for {selectedStay.guestName}? Room will be flagged for
+                      Housekeeping.
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => handleCheckOut(selectedStay.id)}
+                        className="min-h-[44px] flex-1 rounded-xl bg-[#192B35] px-4 text-xs font-semibold text-[#E5CC9F]"
+                      >
+                        {actionBusy ? "Completing..." : "Complete Check-out"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCheckOutOpen(false)}
+                        className="min-h-[44px] flex-1 rounded-xl border border-[#E2D8C8] bg-white px-4 text-xs font-semibold text-[#192B35]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ))}
 
-              {selectedStay.status === "Completed" && (
-                <div className="rounded-xl bg-green-50 p-4 text-center text-xs font-medium text-green-700 sm:text-sm">
-                  Check-out is complete. The room is marked as Needs Cleaning and is waiting for
+              {selectedStay.status === "completed" && (
+                <div className="rounded-xl bg-[#EEF5EC] p-4 text-center text-xs font-medium text-[#35553A] sm:text-sm">
+                  Check-out is complete. The room is marked as Needs Cleaning and queued for
                   housekeeping.
                 </div>
               )}
             </div>
 
             <button
-              onClick={() => setSelectedStay(null)}
-              className="mt-3 w-full rounded-xl border border-gray-200 px-5 py-3 text-sm font-medium text-gray-600 transition hover:bg-gray-50"
+              type="button"
+              onClick={() => setSelectedId(null)}
+              className="mt-3 min-h-[44px] w-full rounded-xl border border-gray-200 px-5 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
             >
               Close
             </button>
