@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import GuestSidebar from "@/components/guest/Sidebar";
 import GuestTopbar from "@/components/guest/Topbar";
+import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
   formatRupiah,
@@ -41,6 +42,7 @@ export default function GuestReservations() {
   const refreshSignal = useHotelRefreshSignal();
   const [reservations, setReservations] = useState<ReservationItem[]>([]);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -72,6 +74,14 @@ export default function GuestReservations() {
     if (statusFilter === "all") return reservations;
     return reservations.filter((item) => item.status === statusFilter);
   }, [reservations, statusFilter]);
+
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(filteredReservations.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedReservations = filteredReservations.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
 
   const totalReservations = reservations.length;
   const waitingReservations = reservations.filter((item) => item.status === "pending").length;
@@ -145,7 +155,10 @@ export default function GuestReservations() {
               <div className="w-full sm:w-56">
                 <SelectDropdown
                   value={statusFilter}
-                  onChange={setStatusFilter}
+                  onChange={(val) => {
+                    setStatusFilter(val);
+                    setPage(1);
+                  }}
                   options={STATUS_FILTER_OPTIONS}
                   ariaLabel="Filter reservations by status"
                 />
@@ -194,7 +207,7 @@ export default function GuestReservations() {
               </div>
             ) : (
               <div className="space-y-4 sm:space-y-5">
-                {filteredReservations.map((reservation) => (
+                {paginatedReservations.map((reservation) => (
                   <article
                     key={reservation.id}
                     className="min-w-0 overflow-hidden rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] shadow-sm"
@@ -307,6 +320,15 @@ export default function GuestReservations() {
                     </div>
                   </article>
                 ))}
+
+                <Pagination
+                  currentPage={safePage}
+                  totalItems={filteredReservations.length}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  itemLabel="reservations"
+                  className="pt-2"
+                />
               </div>
             )}
           </section>

@@ -2,70 +2,175 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import AccountDropdown from "@/components/ui/AccountDropdown";
+import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
+  addDaysIso,
   diffNights,
   formatShortDate,
   getRoomTypeAvailability,
+  listRoomTypes,
+  todayIso,
   useHotelRefreshSignal,
   type RoomTypeAvailabilityItem,
+  type RoomTypeItem,
 } from "@/lib/hotelService";
 import { isCustomerRole, useAuthSession } from "@/lib/rbac";
 
+const GUEST_OPTIONS = [
+  { value: "1", label: "1 Guest" },
+  { value: "2", label: "2 Guests" },
+  { value: "3", label: "3 Guests" },
+  { value: "4", label: "4 Guests" },
+];
+
+const CAPACITY_FILTER_OPTIONS = [
+  { value: "all", label: "Any Capacity" },
+  { value: "2", label: "2+ Guests" },
+  { value: "3", label: "3+ Guests" },
+  { value: "4", label: "4+ Guests" },
+];
+
+const SORT_OPTIONS = [
+  { value: "default", label: "Recommended" },
+  { value: "price_asc", label: "Price: Low to High" },
+  { value: "price_desc", label: "Price: High to Low" },
+];
+
+type RoomListingItem = RoomTypeItem & { availableRooms?: number };
+
 function RoomSearchResults() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { session, hydrated } = useAuthSession();
   const refreshSignal = useHotelRefreshSignal();
 
-  const checkIn = searchParams.get("checkIn") || "";
-  const checkOut = searchParams.get("checkOut") || "";
-  const guests = Number(searchParams.get("guests") || 1);
+  const checkInParam = searchParams.get("checkIn") || "";
+  const checkOutParam = searchParams.get("checkOut") || "";
+  const guestsParam = Number(searchParams.get("guests") || 1);
 
-  const totalNights = diffNights(checkIn, checkOut);
+  const hasDateParams = Boolean(checkInParam || checkOutParam);
+  const totalNights = diffNights(checkInParam, checkOutParam);
   const isValidSearch =
-    /^\d{4}-\d{2}-\d{2}$/.test(checkIn) &&
-    /^\d{4}-\d{2}-\d{2}$/.test(checkOut) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(checkInParam) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(checkOutParam) &&
     totalNights > 0 &&
-    guests >= 1 &&
-    guests <= 10;
+    guestsParam >= 1 &&
+    guestsParam <= 10;
 
-  const [rooms, setRooms] = useState<RoomTypeAvailabilityItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [draftCheckIn, setDraftCheckIn] = useState(checkInParam);
+  const [draftCheckOut, setDraftCheckOut] = useState(checkOutParam);
+  const [draftGuests, setDraftGuests] = useState(
+    String(Math.min(4, Math.max(1, Number.isFinite(guestsParam) ? guestsParam : 1))),
+  );
+  const [dateFormError, setDateFormError] = useState("");
+
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [capacityFilter, setCapacityFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("default");
+
+  const [rooms, setRooms] = useState<RoomListingItem[]>([]);
+  const [loadedKey, setLoadedKey] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
-  useEffect(() => {
-    if (!isValidSearch) {
-      return;
-    }
+  const todayStr = todayIso();
+  const fetchKey = isValidSearch
+    ? `avail:${checkInParam}:${checkOutParam}:${guestsParam}:${refreshSignal}`
+    : `catalog:${refreshSignal}`;
+  const loading = loadedKey !== fetchKey;
 
+  useEffect(() => {
     let cancelled = false;
 
-    getRoomTypeAvailability({
-      checkInDate: checkIn,
-      checkOutDate: checkOut,
-      guests,
-    })
-      .then((result) => {
-        if (!cancelled) {
-          setRooms(result);
-          setErrorMsg("");
+    const load = async () => {
+      try {
+        if (isValidSearch) {
+          const result: RoomTypeAvailabilityItem[] = await getRoomTypeAvailability({
+            checkInDate: checkInParam,
+            checkOutDate: checkOutParam,
+            guests: guestsParam,
+          });
+          if (!cancelled) {
+            setRooms(result);
+            setErrorMsg("");
+          }
+        } else {
+          const catalog = await listRoomTypes(true);
+          if (!cancelled) {
+            setRooms(catalog);
+            setErrorMsg("");
+          }
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : "Failed to check availability.");
+          setErrorMsg(err instanceof Error ? err.message : "Failed to load room types.");
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+      } finally {
+        if (!cancelled) {
+          setLoadedKey(fetchKey);
+        }
+      }
+    };
+
+    void load();
 
     return () => {
       cancelled = true;
     };
-  }, [checkIn, checkOut, guests, isValidSearch, refreshSignal]);
+  }, [checkInParam, checkOutParam, guestsParam, isValidSearch, fetchKey]);
+
+  const roomTypeFilterOptions = useMemo(
+    () => [
+      { value: "all", label: "All Room Types" },
+      ...rooms.map((rt) => ({ value: rt.code, label: rt.name })),
+    ],
+    [rooms],
+  );
+
+  const displayedRooms = useMemo(() => {
+    const minCap = capacityFilter === "all" ? 0 : Number(capacityFilter);
+    const filtered = rooms.filter((room) => {
+      const matchesType = typeFilter === "all" || room.code === typeFilter;
+      const matchesCapacity = room.capacity >= minCap;
+      return matchesType && matchesCapacity;
+    });
+
+    if (sortBy === "price_asc") {
+      return filtered.slice().sort((a, b) => a.ratePerNight - b.ratePerNight);
+    }
+    if (sortBy === "price_desc") {
+      return filtered.slice().sort((a, b) => b.ratePerNight - a.ratePerNight);
+    }
+    return filtered;
+  }, [rooms, typeFilter, capacityFilter, sortBy]);
+
+  function handleSearchSubmit() {
+    setDateFormError("");
+    if (!draftCheckIn || !draftCheckOut) {
+      setDateFormError("Please select both check-in and check-out dates.");
+      return;
+    }
+    if (draftCheckOut <= draftCheckIn) {
+      setDateFormError("Check-out date must be after check-in date.");
+      return;
+    }
+    router.push(
+      `/rooms?checkIn=${encodeURIComponent(draftCheckIn)}&checkOut=${encodeURIComponent(draftCheckOut)}&guests=${encodeURIComponent(draftGuests)}`,
+    );
+  }
+
+  function handleClearSearch() {
+    setDateFormError("");
+    setDraftCheckIn("");
+    setDraftCheckOut("");
+    setDraftGuests("1");
+    setTypeFilter("all");
+    setCapacityFilter("all");
+    setSortBy("default");
+    router.push("/rooms");
+  }
 
   const formatPrice = (price: number) => new Intl.NumberFormat("id-ID").format(price);
   const customerLoggedIn = hydrated && session && isCustomerRole(session.role);
@@ -109,89 +214,184 @@ function RoomSearchResults() {
       </header>
 
       {/* PAGE INTRO */}
-      <section className="mx-auto max-w-[1200px] px-5 pb-7 pt-10 sm:px-6 sm:pb-8 sm:pt-14 md:px-12">
+      <section className="mx-auto max-w-[1200px] px-5 pb-6 pt-10 sm:px-6 sm:pb-7 sm:pt-12 md:px-12">
         <p className="mb-2 text-[10px] font-semibold tracking-[0.26em] text-[#785E33] sm:text-xs">
           SCA JAYA HOTEL
         </p>
 
         <h1 className="font-serif text-3xl font-semibold text-[#192B35] sm:text-4xl md:text-5xl">
-          Find Your <span className="italic text-[#785E33]">Stay.</span>
+          {isValidSearch ? (
+            <>
+              Find Your <span className="italic text-[#785E33]">Stay.</span>
+            </>
+          ) : (
+            <>
+              Rooms &amp; <span className="italic text-[#785E33]">Suites.</span>
+            </>
+          )}
         </h1>
 
         <p className="mt-3 text-xs leading-6 text-gray-700 sm:text-sm">
-          Real-time room availability and rates matched to your stay dates.
+          {isValidSearch
+            ? "Real-time room availability and rates matched to your stay dates."
+            : "Explore our room collection and choose your stay dates to check live availability."}
         </p>
       </section>
 
-      {/* SEARCH SUMMARY */}
+      {/* INLINE AVAILABILITY SEARCH BAR */}
       <section className="mx-auto max-w-[1200px] px-5 sm:px-6 md:px-12">
-        <div className="grid grid-cols-2 gap-x-3 gap-y-5 rounded-[18px] bg-[#192B35] p-5 text-center text-white shadow-md sm:gap-4 sm:p-6 md:grid-cols-4">
-          <div className="min-w-0">
-            <p className="text-[9px] font-medium tracking-[0.16em] text-[#E5CC9F]">CHECK IN</p>
-            <p className="mt-2 text-xs font-medium sm:text-sm">
-              {isValidSearch ? formatShortDate(checkIn) : "Invalid date"}
-            </p>
+        <div className="rounded-[18px] bg-[#192B35] p-5 text-white shadow-md sm:p-6">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_0.9fr_auto_auto] lg:items-end">
+            <div className="min-w-0">
+              <label
+                htmlFor="rooms-check-in"
+                className="mb-1.5 block text-[10px] font-medium tracking-[0.16em] text-[#E5CC9F]"
+              >
+                CHECK IN
+              </label>
+              <input
+                id="rooms-check-in"
+                type="date"
+                min={todayStr}
+                value={draftCheckIn}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setDateFormError("");
+                  setDraftCheckIn(next);
+                  if (draftCheckOut && next >= draftCheckOut) {
+                    setDraftCheckOut(addDaysIso(next, 1));
+                  }
+                }}
+                className="h-11 w-full rounded-xl border border-white/20 bg-white/10 px-3 text-xs text-white outline-none focus:border-[#C6A46A] sm:text-sm [color-scheme:dark]"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label
+                htmlFor="rooms-check-out"
+                className="mb-1.5 block text-[10px] font-medium tracking-[0.16em] text-[#E5CC9F]"
+              >
+                CHECK OUT
+              </label>
+              <input
+                id="rooms-check-out"
+                type="date"
+                min={draftCheckIn ? addDaysIso(draftCheckIn, 1) : todayStr}
+                value={draftCheckOut}
+                onChange={(e) => {
+                  setDateFormError("");
+                  setDraftCheckOut(e.target.value);
+                }}
+                className="h-11 w-full rounded-xl border border-white/20 bg-white/10 px-3 text-xs text-white outline-none focus:border-[#C6A46A] sm:text-sm [color-scheme:dark]"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <p className="mb-1.5 text-[10px] font-medium tracking-[0.16em] text-[#E5CC9F]">
+                GUESTS
+              </p>
+              <SelectDropdown
+                value={draftGuests}
+                onChange={setDraftGuests}
+                options={GUEST_OPTIONS}
+                ariaLabel="Number of guests"
+                buttonClassName="bg-white border-[#E2D8C8] text-[#192B35]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSearchSubmit}
+              className="min-h-[44px] rounded-xl bg-[#C6A46A] px-5 text-xs font-semibold tracking-[0.14em] text-[#192B35] transition hover:bg-[#D5B77F]"
+            >
+              CHECK AVAILABILITY
+            </button>
+
+            {hasDateParams && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                className="min-h-[44px] rounded-xl border border-white/30 px-4 text-xs font-medium text-white transition hover:bg-white/10"
+              >
+                Clear
+              </button>
+            )}
           </div>
 
-          <div className="min-w-0">
-            <p className="text-[9px] font-medium tracking-[0.16em] text-[#E5CC9F]">CHECK OUT</p>
-            <p className="mt-2 text-xs font-medium sm:text-sm">
-              {isValidSearch ? formatShortDate(checkOut) : "Invalid date"}
-            </p>
-          </div>
+          {isValidSearch && (
+            <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/15 pt-4 text-xs text-white/85">
+              <span>
+                Stay:{" "}
+                <strong className="text-[#E5CC9F]">
+                  {formatShortDate(checkInParam)} → {formatShortDate(checkOutParam)}
+                </strong>
+              </span>
+              <span>
+                Duration:{" "}
+                <strong className="text-[#E5CC9F]">
+                  {totalNights} {totalNights === 1 ? "Night" : "Nights"}
+                </strong>
+              </span>
+              <span>
+                Guests:{" "}
+                <strong className="text-[#E5CC9F]">
+                  {guestsParam} {guestsParam === 1 ? "Guest" : "Guests"}
+                </strong>
+              </span>
+            </div>
+          )}
 
-          <div className="min-w-0">
-            <p className="text-[9px] font-medium tracking-[0.16em] text-[#E5CC9F]">GUESTS</p>
-            <p className="mt-2 text-xs font-medium sm:text-sm">
-              {guests} {guests === 1 ? "Guest" : "Guests"}
+          {(dateFormError || (hasDateParams && !isValidSearch)) && (
+            <p
+              role="alert"
+              className="mt-4 rounded-xl border border-[#E5CC9F]/40 bg-white/10 px-4 py-2.5 text-xs text-[#F4E7C9]"
+            >
+              {dateFormError ||
+                "The stay dates in the URL were incomplete or invalid. Showing all active room types below — select valid dates above to check availability."}
             </p>
-          </div>
-
-          <div className="min-w-0">
-            <p className="text-[9px] font-medium tracking-[0.16em] text-[#E5CC9F]">DURATION</p>
-            <p className="mt-2 text-xs font-medium sm:text-sm">
-              {isValidSearch ? `${totalNights} ${totalNights === 1 ? "Night" : "Nights"}` : "-"}
-            </p>
-          </div>
+          )}
         </div>
       </section>
 
-      {/* ROOM RESULTS */}
-      <section className="mx-auto max-w-[1200px] px-5 py-9 sm:px-6 sm:py-12 md:px-12">
-        <div className="mb-7 flex flex-col items-start justify-between gap-5 sm:mb-8 sm:flex-row sm:items-center">
+      {/* FILTER, SORT & ROOM RESULTS */}
+      <section className="mx-auto max-w-[1200px] px-5 py-9 sm:px-6 sm:py-11 md:px-12">
+        <div className="mb-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
           <div>
             <p className="text-[10px] font-semibold tracking-[0.22em] text-[#785E33]">
               ACCOMMODATION
             </p>
             <h2 className="mt-1.5 font-serif text-2xl font-semibold text-[#192B35] sm:text-3xl">
-              Available Room Types
+              {isValidSearch ? "Available Room Types" : "All Room Types"}
             </h2>
           </div>
 
-          <Link
-            href="/#booking"
-            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#192B35] px-5 py-3 text-xs font-semibold tracking-[0.12em] text-white shadow-sm transition hover:bg-[#C6A46A] hover:text-[#192B35] sm:w-auto"
-          >
-            Modify Search
-          </Link>
+          {/* FILTER & SORT CONTROLS */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:w-auto">
+            <SelectDropdown
+              value={typeFilter}
+              onChange={setTypeFilter}
+              options={roomTypeFilterOptions}
+              ariaLabel="Filter by room type"
+              className="sm:w-48"
+            />
+            <SelectDropdown
+              value={capacityFilter}
+              onChange={setCapacityFilter}
+              options={CAPACITY_FILTER_OPTIONS}
+              ariaLabel="Filter by guest capacity"
+              className="sm:w-44"
+            />
+            <SelectDropdown
+              value={sortBy}
+              onChange={setSortBy}
+              options={SORT_OPTIONS}
+              ariaLabel="Sort rooms by rate"
+              className="sm:w-48"
+            />
+          </div>
         </div>
 
-        {!isValidSearch ? (
-          <div className="rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-6 text-center sm:p-10">
-            <h3 className="font-serif text-xl font-semibold text-[#192B35] sm:text-2xl">
-              Invalid Search
-            </h3>
-            <p className="mt-3 text-xs leading-6 text-gray-700 sm:text-sm">
-              Please return to the booking panel and select valid dates and guests.
-            </p>
-            <Link
-              href="/#booking"
-              className="mt-6 inline-flex min-h-[44px] items-center rounded-xl bg-[#192B35] px-7 py-3 text-xs font-semibold tracking-widest text-[#E5CC9F] transition hover:bg-[#C6A46A] hover:text-[#192B35]"
-            >
-              SEARCH AGAIN
-            </Link>
-          </div>
-        ) : loading ? (
+        {loading ? (
           <div className="space-y-6">
             {[1, 2].map((skeleton) => (
               <div
@@ -207,26 +407,54 @@ function RoomSearchResults() {
           >
             {errorMsg}
           </div>
-        ) : rooms.length === 0 ? (
+        ) : displayedRooms.length === 0 ? (
           <div className="rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-6 text-center sm:p-10">
             <h3 className="font-serif text-xl font-semibold text-[#192B35] sm:text-2xl">
               No Suitable Room Types
             </h3>
             <p className="mt-3 text-xs leading-6 text-gray-700 sm:text-sm">
-              No room type matches the number of guests selected. Try searching with fewer guests
-              per room.
+              No room type matches your current filter or guest capacity. Try clearing filters or
+              searching with fewer guests per room.
             </p>
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              className="mt-5 inline-flex min-h-[44px] items-center rounded-xl bg-[#192B35] px-6 text-xs font-semibold tracking-[0.14em] text-[#E5CC9F] transition hover:bg-[#2a424f]"
+            >
+              RESET FILTERS
+            </button>
           </div>
         ) : (
           <div className="space-y-6 sm:space-y-7">
-            {rooms.map((room) => {
-              const soldOut = room.availableRooms <= 0;
+            {displayedRooms.map((room) => {
+              const hasAvailability = typeof room.availableRooms === "number";
+              const soldOut = hasAvailability && (room.availableRooms ?? 0) <= 0;
+
+              const detailParams = new URLSearchParams();
+              if (isValidSearch) {
+                detailParams.set("checkIn", checkInParam);
+                detailParams.set("checkOut", checkOutParam);
+                detailParams.set("guests", String(guestsParam));
+              }
+              const detailQueryStr = detailParams.toString();
+              const detailHref = detailQueryStr
+                ? `/rooms/${encodeURIComponent(room.code)}?${detailQueryStr}`
+                : `/rooms/${encodeURIComponent(room.code)}`;
+
               const bookingQuery = new URLSearchParams({
                 roomTypeId: room.id,
                 room: room.name,
-                checkIn,
-                checkOut,
-                guests: String(guests),
+                ...(isValidSearch
+                  ? {
+                      checkIn: checkInParam,
+                      checkOut: checkOutParam,
+                      guests: String(guestsParam),
+                    }
+                  : {
+                      checkIn: todayStr,
+                      checkOut: addDaysIso(todayStr, 2),
+                      guests: "1",
+                    }),
               }).toString();
 
               const targetHref = customerLoggedIn
@@ -239,10 +467,12 @@ function RoomSearchResults() {
                   className="grid overflow-hidden rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] shadow-sm md:grid-cols-[35%_65%]"
                 >
                   <div className="relative min-h-[210px] sm:min-h-[250px]">
-                    <img
+                    <Image
                       src={room.image}
                       alt={room.name}
-                      className="absolute inset-0 h-full w-full object-cover"
+                      fill
+                      sizes="(max-width: 768px) 100vw, 35vw"
+                      className="object-cover"
                     />
                   </div>
 
@@ -253,15 +483,23 @@ function RoomSearchResults() {
                           {room.tag}
                         </p>
 
-                        <span
-                          className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
-                            soldOut ? "bg-[#F3DAD5] text-[#9F3D31]" : "bg-[#E2E9E0] text-[#35553A]"
-                          }`}
-                        >
-                          {soldOut
-                            ? "Sold Out"
-                            : `${room.availableRooms} ${room.availableRooms === 1 ? "Room" : "Rooms"} Available`}
-                        </span>
+                        {hasAvailability ? (
+                          <span
+                            className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                              soldOut
+                                ? "bg-[#F3DAD5] text-[#9F3D31]"
+                                : "bg-[#E2E9E0] text-[#35553A]"
+                            }`}
+                          >
+                            {soldOut
+                              ? "Sold Out"
+                              : `${room.availableRooms} ${room.availableRooms === 1 ? "Room" : "Rooms"} Available`}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-[#F5EBD8] px-3 py-1 text-[11px] font-semibold text-[#785E33]">
+                            Select Dates to Check Availability
+                          </span>
+                        )}
                       </div>
 
                       <h3 className="mt-2 font-serif text-2xl font-semibold text-[#192B35] sm:text-3xl">
@@ -292,7 +530,7 @@ function RoomSearchResults() {
                       )}
                     </div>
 
-                    <div className="mt-6 flex flex-col items-stretch justify-between gap-4 border-t border-[#E2D8C8] pt-5 sm:mt-8 sm:flex-row sm:items-end sm:gap-5 sm:pt-6">
+                    <div className="mt-6 flex flex-col items-stretch justify-between gap-4 border-t border-[#E2D8C8] pt-5 sm:mt-8 lg:flex-row lg:items-end lg:gap-5 lg:pt-6">
                       <div className="w-full max-w-[360px] rounded-xl bg-[#192B35] px-5 py-4 text-white sm:px-6 sm:py-5">
                         <p className="text-[10px] font-medium tracking-[0.15em] text-[#E5CC9F]">
                           ROOM RATE
@@ -304,28 +542,40 @@ function RoomSearchResults() {
 
                         <p className="mt-1 text-[11px] text-white/80">per room / night</p>
 
-                        <div className="mt-3 border-t border-white/15 pt-3">
-                          <p className="text-[10px] text-white/80">
-                            ESTIMATED TOTAL · {totalNights} {totalNights === 1 ? "NIGHT" : "NIGHTS"}
-                          </p>
-                          <p className="mt-1 text-base font-semibold text-[#E5CC9F] sm:text-lg">
-                            Rp {formatPrice(room.ratePerNight * totalNights)}
-                          </p>
-                        </div>
+                        {isValidSearch && (
+                          <div className="mt-3 border-t border-white/15 pt-3">
+                            <p className="text-[10px] text-white/80">
+                              ESTIMATED TOTAL · {totalNights}{" "}
+                              {totalNights === 1 ? "NIGHT" : "NIGHTS"}
+                            </p>
+                            <p className="mt-1 text-base font-semibold text-[#E5CC9F] sm:text-lg">
+                              Rp {formatPrice(room.ratePerNight * totalNights)}
+                            </p>
+                          </div>
+                        )}
                       </div>
 
-                      {soldOut ? (
-                        <span className="inline-flex min-h-[48px] w-full cursor-not-allowed items-center justify-center rounded-xl border border-[#E2D8C8] bg-[#EFEAE2] px-6 py-4 text-xs font-semibold tracking-[0.14em] text-gray-500 sm:w-auto sm:px-8">
-                          UNAVAILABLE
-                        </span>
-                      ) : (
+                      <div className="flex flex-col gap-2.5 sm:flex-row lg:shrink-0">
                         <Link
-                          href={targetHref}
-                          className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#C6A46A] px-6 py-4 text-xs font-semibold tracking-[0.14em] text-[#192B35] shadow-sm transition hover:bg-[#D5B77F] sm:w-auto sm:px-8"
+                          href={detailHref}
+                          className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-[#E2D8C8] bg-white px-5 py-3 text-xs font-semibold tracking-[0.14em] text-[#192B35] transition hover:border-[#C6A46A] hover:bg-[#FAF7F1]"
                         >
-                          RESERVE NOW
+                          VIEW DETAILS
                         </Link>
-                      )}
+
+                        {soldOut ? (
+                          <span className="inline-flex min-h-[48px] cursor-not-allowed items-center justify-center rounded-xl border border-[#E2D8C8] bg-[#EFEAE2] px-6 py-3 text-xs font-semibold tracking-[0.14em] text-gray-500">
+                            UNAVAILABLE
+                          </span>
+                        ) : (
+                          <Link
+                            href={targetHref}
+                            className="inline-flex min-h-[48px] items-center justify-center rounded-xl bg-[#C6A46A] px-6 py-3 text-xs font-semibold tracking-[0.14em] text-[#192B35] shadow-sm transition hover:bg-[#D5B77F]"
+                          >
+                            RESERVE NOW
+                          </Link>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </article>

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -38,6 +39,7 @@ function PaymentContent() {
   const [method, setMethod] = useState<PaymentMethod>(methodParam ?? "bank_transfer");
   const [referenceNotes, setReferenceNotes] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -106,6 +108,7 @@ function PaymentContent() {
         reservationId: reservation.id,
         method,
         notes: combinedNotes || `Submitted via ${method.replace("_", " ")}`,
+        proofDataUrl: proofPreviewUrl,
       });
 
       setStatusMessage(
@@ -268,11 +271,45 @@ function PaymentContent() {
                             accept="image/png,image/jpeg,application/pdf"
                             className="hidden"
                             onChange={(event) => {
-                              setProofFile(event.target.files?.[0] || null);
+                              const file = event.target.files?.[0] || null;
+                              setProofFile(file);
                               setStatusMessage("");
+                              if (
+                                file &&
+                                (file.type === "image/png" || file.type === "image/jpeg") &&
+                                file.size <= 500 * 1024
+                              ) {
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  if (typeof reader.result === "string") {
+                                    setProofPreviewUrl(reader.result);
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              } else {
+                                setProofPreviewUrl(null);
+                              }
                             }}
                           />
                         </label>
+                        {proofPreviewUrl && (
+                          <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3">
+                            <Image
+                              src={proofPreviewUrl}
+                              alt="Uploaded receipt preview"
+                              width={56}
+                              height={56}
+                              unoptimized
+                              className="h-14 w-14 rounded-lg border border-[#E2D8C8] object-cover"
+                            />
+                            <div className="min-w-0 text-xs">
+                              <p className="truncate font-semibold text-[#192B35]">
+                                {proofFile?.name}
+                              </p>
+                              <p className="text-[#35553A]">Receipt preview ready for front desk</p>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

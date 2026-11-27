@@ -3,7 +3,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import GuestSidebar from "@/components/guest/Sidebar";
 import GuestTopbar from "@/components/guest/Topbar";
-import { getCurrentUserProfile, updateOwnProfile, type UserAccountItem } from "@/lib/hotelService";
+import {
+  getCurrentUserProfile,
+  updateOwnPassword,
+  updateOwnProfile,
+  type UserAccountItem,
+} from "@/lib/hotelService";
 import { getRoleDisplayLabel } from "@/lib/rbac";
 
 export default function GuestProfile() {
@@ -14,6 +19,13 @@ export default function GuestProfile() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState("");
+  const [passwordError, setPasswordError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -53,6 +65,37 @@ export default function GuestProfile() {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save profile.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setPasswordFeedback("");
+    setPasswordError("");
+
+    if (newPassword.length < 8) {
+      setPasswordError("New password must contain at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("New password and confirmation do not match.");
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      await updateOwnPassword({
+        currentPassword: currentPassword || undefined,
+        newPassword,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordFeedback("Your password has been updated.");
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : "Unable to update password.");
+    } finally {
+      setSavingPassword(false);
     }
   }
 
@@ -206,6 +249,99 @@ export default function GuestProfile() {
                 {profile?.isActive === false ? "Inactive" : "Active"}
               </span>
             </div>
+          </section>
+
+          {/* CHANGE PASSWORD */}
+          <section className="min-w-0 rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 sm:rounded-[20px] sm:p-7">
+            <h3 className="font-heading text-lg font-semibold text-[#192B35]">Change Password</h3>
+            <p className="mt-1 text-xs leading-relaxed text-gray-600 sm:text-sm">
+              Update your account password (minimum 8 characters).
+            </p>
+
+            {passwordFeedback && (
+              <div
+                role="status"
+                className="mt-4 rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-4 py-3 text-xs font-medium text-[#35553A]"
+              >
+                {passwordFeedback}
+              </div>
+            )}
+
+            {passwordError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+              >
+                {passwordError}
+              </div>
+            )}
+
+            <form onSubmit={handleChangePassword} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="min-w-0">
+                <label
+                  htmlFor="profile-current-pw"
+                  className="mb-2 block text-xs font-medium text-[#192B35] sm:text-sm"
+                >
+                  Current Password
+                </label>
+                <input
+                  id="profile-current-pw"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Current password"
+                  className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-3.5 text-sm text-[#192B35] outline-none focus:border-[#C6A46A]"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label
+                  htmlFor="profile-new-pw"
+                  className="mb-2 block text-xs font-medium text-[#192B35] sm:text-sm"
+                >
+                  New Password
+                </label>
+                <input
+                  id="profile-new-pw"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Min 8 characters"
+                  className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-3.5 text-sm text-[#192B35] outline-none focus:border-[#C6A46A]"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label
+                  htmlFor="profile-confirm-pw"
+                  className="mb-2 block text-xs font-medium text-[#192B35] sm:text-sm"
+                >
+                  Confirm New Password
+                </label>
+                <input
+                  id="profile-confirm-pw"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat new password"
+                  className="h-11 w-full rounded-xl border border-[#E2D8C8] bg-white px-3.5 text-sm text-[#192B35] outline-none focus:border-[#C6A46A]"
+                />
+              </div>
+
+              <div className="flex justify-end sm:col-span-3">
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="min-h-[44px] rounded-xl bg-[#192B35] px-6 text-xs font-semibold tracking-wider text-[#E5CC9F] transition hover:bg-[#C6A46A] hover:text-[#192B35] disabled:opacity-60"
+                >
+                  {savingPassword ? "UPDATING..." : "UPDATE PASSWORD"}
+                </button>
+              </div>
+            </form>
           </section>
 
           {/* FOOTER */}

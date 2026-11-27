@@ -14,6 +14,7 @@ import {
   type RoleSlug,
   type SeededRoleAccount,
 } from "@/lib/rbac";
+import { isSupabaseConfigured } from "@/lib/supabaseClient";
 
 function LoginContent() {
   const router = useRouter();
@@ -34,6 +35,8 @@ function LoginContent() {
   const [submitting, setSubmitting] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(true);
   const [copiedRole, setCopiedRole] = useState<RoleSlug | null>(null);
+  const showDemoGuide =
+    !isSupabaseConfigured() || process.env.NEXT_PUBLIC_ENABLE_DEMO_GUIDE === "true";
 
   const handlePrefillRole = (item: SeededRoleAccount) => {
     setEmail(item.email);
@@ -289,10 +292,11 @@ function LoginContent() {
           </form>
 
           {/* ROLE LOGIN GUIDE */}
-          <section
-            aria-labelledby="role-login-guide-heading"
-            className="mt-8 rounded-[16px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 sm:p-5"
-          >
+          {showDemoGuide && (
+            <section
+              aria-labelledby="role-login-guide-heading"
+              className="mt-8 rounded-[16px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 sm:p-5"
+            >
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p
@@ -393,7 +397,8 @@ function LoginContent() {
                 </p>
               </div>
             )}
-          </section>
+            </section>
+          )}
 
           {/* REGISTER */}
           <p className="mt-7 text-center text-xs text-gray-700 sm:mt-8 sm:text-sm">

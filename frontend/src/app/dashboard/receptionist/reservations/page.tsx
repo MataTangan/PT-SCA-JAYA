@@ -1,8 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import Sidebar from "@/components/receptionist/Sidebar";
 import Topbar from "@/components/receptionist/Topbar";
+import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
   allocateRoom,
@@ -47,6 +49,7 @@ export default function ReservationPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [checkInDate, setCheckInDate] = useState("");
+  const [page, setPage] = useState(1);
 
   // Modal & allocation state
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -57,6 +60,7 @@ export default function ReservationPage() {
   const [modalFeedback, setModalFeedback] = useState("");
   const [modalError, setModalError] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [showReceipt, setShowReceipt] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -146,6 +150,14 @@ export default function ReservationPage() {
     });
   }, [reservations, search, statusFilter, checkInDate]);
 
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(filteredReservations.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedReservations = filteredReservations.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
+
   const selectedVisitHistory = useMemo(() => {
     if (!selectedReservation) return [];
     return reservations.filter(
@@ -162,6 +174,7 @@ export default function ReservationPage() {
     setModalFeedback("");
     setModalError("");
     setConfirmCancel(false);
+    setShowReceipt(false);
   }
 
   async function reloadList() {
@@ -195,7 +208,11 @@ export default function ReservationPage() {
         reservationId: selectedReservation.id,
         roomId: selectedRoomId,
       });
-      if (selectedReservation.status === "pending") {
+      const projectedCount = Math.min(
+        selectedReservation.roomCount,
+        selectedReservation.allocatedRooms.length + 1,
+      );
+      if (selectedReservation.status === "pending" && projectedCount >= selectedReservation.roomCount) {
         await confirmReservation(selectedReservation.id).catch(() => undefined);
       }
       await reloadList();
@@ -346,7 +363,10 @@ export default function ReservationPage() {
                     id="rec-search"
                     type="text"
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => {
+                      setSearch(event.target.value);
+                      setPage(1);
+                    }}
                     placeholder="Code, guest name, or email..."
                     className="h-11 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm text-[#192B35] outline-none transition focus:border-[#C6A46A]"
                   />
@@ -356,7 +376,10 @@ export default function ReservationPage() {
                   <p className="mb-1.5 text-xs font-semibold text-gray-700">Reservation Status</p>
                   <SelectDropdown
                     value={statusFilter}
-                    onChange={setStatusFilter}
+                    onChange={(val) => {
+                      setStatusFilter(val);
+                      setPage(1);
+                    }}
                     options={STATUS_FILTER_OPTIONS}
                     ariaLabel="Filter by reservation status"
                   />
@@ -373,7 +396,10 @@ export default function ReservationPage() {
                     id="rec-date"
                     type="date"
                     value={checkInDate}
-                    onChange={(event) => setCheckInDate(event.target.value)}
+                    onChange={(event) => {
+                      setCheckInDate(event.target.value);
+                      setPage(1);
+                    }}
                     className="h-11 w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm text-[#192B35] outline-none focus:border-[#C6A46A]"
                   />
                 </div>
@@ -384,6 +410,7 @@ export default function ReservationPage() {
                     setSearch("");
                     setStatusFilter("all");
                     setCheckInDate("");
+                    setPage(1);
                   }}
                   className="min-h-[44px] w-full rounded-xl border border-[#E2D8C8] px-4 text-xs font-semibold text-[#192B35] transition hover:bg-[#F5F0E8] lg:w-auto"
                 >
@@ -408,7 +435,7 @@ export default function ReservationPage() {
 
                   <tbody className="divide-y divide-gray-100">
                     {!loading &&
-                      filteredReservations.map((reservation) => (
+                      paginatedReservations.map((reservation) => (
                         <tr key={reservation.id} className="transition hover:bg-[#FAF8F4]">
                           <td className="px-4 py-4">
                             <p className="font-semibold text-[#192B35]">
@@ -485,10 +512,14 @@ export default function ReservationPage() {
                 </table>
               </div>
 
-              <div className="border-t border-gray-100 px-4 py-4 sm:px-6">
-                <p className="text-xs text-gray-600">
-                  Showing {filteredReservations.length} of {total} reservations
-                </p>
+              <div className="px-4 pb-4 sm:px-6">
+                <Pagination
+                  currentPage={safePage}
+                  totalItems={filteredReservations.length}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  itemLabel="reservations"
+                />
               </div>
             </div>
           </section>
@@ -628,7 +659,13 @@ export default function ReservationPage() {
 
               {/* ROOM ALLOCATION */}
               <section>
-                <h3 className="mb-2 text-sm font-semibold text-[#192B35]">Room Allocation</h3>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[#192B35]">Room Allocation</h3>
+                  <span className="rounded-full bg-[#F4E7C9] px-3 py-0.5 text-[11px] font-semibold text-[#785E33]">
+                    Allocated {selectedReservation.allocatedRooms.length} /{" "}
+                    {selectedReservation.roomCount} room(s)
+                  </span>
+                </div>
 
                 <div className="rounded-xl bg-[#FAF8F4] p-4">
                   {selectedReservation.allocatedRooms.length > 0 && (
@@ -709,6 +746,17 @@ export default function ReservationPage() {
                         Reference: {selectedReservation.payment.notes}
                       </p>
                     )}
+                    {selectedReservation.payment?.proofDataUrl && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowReceipt((prev) => !prev)}
+                          className="text-xs font-semibold text-[#785E33] underline underline-offset-2 hover:text-[#192B35]"
+                        >
+                          {showReceipt ? "Hide Uploaded Receipt" : "View Uploaded Receipt"}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {selectedReservation.payment && (
@@ -728,6 +776,22 @@ export default function ReservationPage() {
                     </button>
                   )}
                 </div>
+
+                {showReceipt && selectedReservation.payment?.proofDataUrl && (
+                  <div className="mt-4 rounded-xl border border-[#E2D8C8] bg-[#FAF8F4] p-3">
+                    <p className="mb-2 text-[11px] font-semibold text-[#785E33]">
+                      Uploaded Transfer Receipt
+                    </p>
+                    <Image
+                      src={selectedReservation.payment.proofDataUrl}
+                      alt="Uploaded payment receipt"
+                      width={480}
+                      height={320}
+                      unoptimized
+                      className="max-h-72 w-auto rounded-lg border border-[#E2D8C8] object-contain"
+                    />
+                  </div>
+                )}
               </section>
 
               {/* VISIT HISTORY */}

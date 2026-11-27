@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
   deleteRoomType,
@@ -91,6 +92,8 @@ export default function AdminRoomsPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("unit");
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<RoomFilterValue>("all");
+  const [unitPage, setUnitPage] = useState(1);
+  const [typePage, setTypePage] = useState(1);
 
   const [feedback, setFeedback] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -196,6 +199,21 @@ export default function AdminRoomsPage() {
         type.facilities.join(" ").toLowerCase().includes(keyword),
     );
   }, [roomTypes, search]);
+
+  const pageSize = 5;
+  const totalUnitPages = Math.max(1, Math.ceil(filteredRooms.length / pageSize));
+  const safeUnitPage = Math.min(unitPage, totalUnitPages);
+  const paginatedRooms = filteredRooms.slice(
+    (safeUnitPage - 1) * pageSize,
+    safeUnitPage * pageSize,
+  );
+
+  const totalTypePages = Math.max(1, Math.ceil(filteredTypes.length / pageSize));
+  const safeTypePage = Math.min(typePage, totalTypePages);
+  const paginatedTypes = filteredTypes.slice(
+    (safeTypePage - 1) * pageSize,
+    safeTypePage * pageSize,
+  );
 
   const totalRooms = rooms.length;
   const availableRooms = rooms.filter(
@@ -473,6 +491,7 @@ export default function AdminRoomsPage() {
                 onClick={() => {
                   setActiveTab("type");
                   setSearch("");
+                  setTypePage(1);
                   setConfirmDeleteRoomId(null);
                   setConfirmDeleteTypeId(null);
                 }}
@@ -490,6 +509,7 @@ export default function AdminRoomsPage() {
                 onClick={() => {
                   setActiveTab("unit");
                   setSearch("");
+                  setUnitPage(1);
                   setConfirmDeleteRoomId(null);
                   setConfirmDeleteTypeId(null);
                 }}
@@ -511,7 +531,11 @@ export default function AdminRoomsPage() {
                   activeTab === "unit" ? "Search room number or type..." : "Search room type..."
                 }
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setUnitPage(1);
+                  setTypePage(1);
+                }}
                 className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[260px]"
               />
 
@@ -519,7 +543,10 @@ export default function AdminRoomsPage() {
                 <SelectDropdown
                   ariaLabel="Filter room status"
                   value={filterStatus}
-                  onChange={(val) => setFilterStatus(val as RoomFilterValue)}
+                  onChange={(val) => {
+                    setFilterStatus(val as RoomFilterValue);
+                    setUnitPage(1);
+                  }}
                   options={FILTER_STATUS_OPTIONS}
                   className="w-full sm:w-[210px]"
                 />
@@ -559,8 +586,8 @@ export default function AdminRoomsPage() {
                             Loading room units...
                           </td>
                         </tr>
-                      ) : filteredRooms.length > 0 ? (
-                        filteredRooms.map((room, index) => {
+                      ) : paginatedRooms.length > 0 ? (
+                        paginatedRooms.map((room, index) => {
                           const display = getRoomDisplayStatus(room);
                           const hk = getHousekeepingBadge(room.housekeepingStatus);
                           const confirming = confirmDeleteRoomId === room.id;
@@ -570,7 +597,9 @@ export default function AdminRoomsPage() {
                               key={room.id}
                               className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
                             >
-                              <td className="px-2 py-3 text-[#615A50]">{index + 1}</td>
+                              <td className="px-2 py-3 text-[#615A50]">
+                                {(safeUnitPage - 1) * pageSize + index + 1}
+                              </td>
                               <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
                                 {room.roomNumber}
                                 {room.notes && (
@@ -648,9 +677,14 @@ export default function AdminRoomsPage() {
                   </table>
                 </div>
 
-                <p className="mt-4 text-xs text-[#6E655A]">
-                  Showing {filteredRooms.length} of {totalRooms} room units.
-                </p>
+                <Pagination
+                  currentPage={safeUnitPage}
+                  totalItems={filteredRooms.length}
+                  pageSize={pageSize}
+                  onPageChange={setUnitPage}
+                  itemLabel="room units"
+                  className="mt-4"
+                />
               </>
             )}
 
@@ -678,15 +712,17 @@ export default function AdminRoomsPage() {
                             Loading room types...
                           </td>
                         </tr>
-                      ) : filteredTypes.length > 0 ? (
-                        filteredTypes.map((type, index) => {
+                      ) : paginatedTypes.length > 0 ? (
+                        paginatedTypes.map((type, index) => {
                           const confirming = confirmDeleteTypeId === type.id;
                           return (
                             <tr
                               key={type.id}
                               className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
                             >
-                              <td className="px-2 py-3 text-[#615A50]">{index + 1}</td>
+                              <td className="px-2 py-3 text-[#615A50]">
+                                {(safeTypePage - 1) * pageSize + index + 1}
+                              </td>
                               <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
                                 {type.name}
                                 <p className="mt-0.5 text-[11px] font-normal text-[#6E655A]">
@@ -756,9 +792,14 @@ export default function AdminRoomsPage() {
                   </table>
                 </div>
 
-                <p className="mt-4 text-xs text-[#6E655A]">
-                  Showing {filteredTypes.length} of {roomTypes.length} room types.
-                </p>
+                <Pagination
+                  currentPage={safeTypePage}
+                  totalItems={filteredTypes.length}
+                  pageSize={pageSize}
+                  onPageChange={setTypePage}
+                  itemLabel="room types"
+                  className="mt-4"
+                />
               </>
             )}
           </section>

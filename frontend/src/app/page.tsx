@@ -46,7 +46,7 @@ export default function Home() {
       .then(([roomList, facilityList]) => {
         if (cancelled) return;
         setRooms(roomList);
-        setFacilities(facilityList.filter((f) => f.category === "hotel"));
+        setFacilities(facilityList.filter((f) => f.category === "hotel" && Boolean(f.image)));
       })
       .catch(() => {
         // Keep empty fallback notice if network fails
@@ -349,17 +349,25 @@ export default function Home() {
         className="mx-auto grid max-w-[1200px] items-center gap-10 px-5 pb-20 pt-16 sm:px-6 md:grid-cols-2 md:gap-16 md:px-12 md:pb-24 md:pt-20"
       >
         <div className="relative min-h-[320px] w-full sm:min-h-[380px] md:min-h-[460px]">
-          <img
-            src="https://images.unsplash.com/photo-1564501049412-61c2a3083791?w=1100&q=90"
-            alt="Elegant hotel interior"
-            className="absolute left-0 top-0 h-[80%] w-[76%] rounded-[18px] object-cover shadow-sm"
-          />
+          <div className="absolute left-0 top-0 h-[80%] w-[76%] overflow-hidden rounded-[18px] shadow-sm">
+            <Image
+              src="https://images.unsplash.com/photo-1564501049412-61c2a3083791?w=1100&q=90"
+              alt="Elegant hotel interior"
+              fill
+              sizes="(max-width: 768px) 76vw, 460px"
+              className="object-cover"
+            />
+          </div>
 
-          <img
-            src="https://images.unsplash.com/photo-1571896349842-33c89424de2d?w=800&q=85"
-            alt="Hotel swimming pool"
-            className="absolute bottom-0 right-0 h-[43%] w-[43%] rounded-[16px] border-[7px] border-[#F5F0E8] object-cover shadow-md sm:border-[8px] md:border-[10px]"
-          />
+          <div className="absolute bottom-0 right-0 h-[43%] w-[43%] overflow-hidden rounded-[16px] border-[7px] border-[#F5F0E8] shadow-md sm:border-[8px] md:border-[10px]">
+            <Image
+              src="https://images.unsplash.com/photo-1571896349842-33c89424de2d?w=800&q=85"
+              alt="Hotel swimming pool"
+              fill
+              sizes="(max-width: 768px) 43vw, 260px"
+              className="object-cover"
+            />
+          </div>
         </div>
 
         <div className="max-w-xl">
@@ -440,11 +448,13 @@ export default function Home() {
                   key={room.id}
                   className="group min-w-0 overflow-hidden rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] shadow-sm"
                 >
-                  <div className="relative overflow-hidden">
-                    <img
+                  <div className="relative h-[230px] overflow-hidden md:h-[260px]">
+                    <Image
                       src={room.image}
                       alt={room.name}
-                      className="h-[230px] w-full object-cover transition duration-700 group-hover:scale-105 md:h-[260px]"
+                      fill
+                      sizes="(max-width: 768px) 100vw, 33vw"
+                      className="object-cover transition duration-700 group-hover:scale-105"
                     />
 
                     <span className="absolute left-4 top-4 rounded-lg bg-[#F5F0E8]/95 px-3 py-1.5 text-[9px] font-semibold tracking-[0.18em] text-[#192B35]">
@@ -473,7 +483,7 @@ export default function Home() {
                       {room.description}
                     </p>
 
-                    <div className="mt-5 flex items-end justify-between gap-2 border-t border-[#E2D8C8] pt-4">
+                    <div className="mt-5 flex flex-wrap items-end justify-between gap-3 border-t border-[#E2D8C8] pt-4">
                       <div className="min-w-0">
                         <p className="text-[9px] font-medium tracking-[0.16em] text-gray-600">
                           STARTING FROM
@@ -487,12 +497,20 @@ export default function Home() {
                         </p>
                       </div>
 
-                      <a
-                        href="#booking"
-                        className="inline-flex min-h-[44px] shrink-0 items-center rounded-lg bg-[#192B35] px-4 py-2 text-[10px] font-semibold tracking-[0.14em] text-[#E5CC9F] transition hover:bg-[#C6A46A] hover:text-[#192B35]"
-                      >
-                        BOOK NOW
-                      </a>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Link
+                          href={`/rooms/${encodeURIComponent(room.code)}`}
+                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#E2D8C8] bg-[#FAF7F1] px-3.5 py-2 text-[10px] font-semibold tracking-[0.12em] text-[#192B35] transition hover:border-[#C6A46A] hover:bg-[#EFE9DE]"
+                        >
+                          VIEW DETAIL
+                        </Link>
+                        <a
+                          href="#booking"
+                          className="inline-flex min-h-[44px] items-center rounded-lg bg-[#192B35] px-4 py-2 text-[10px] font-semibold tracking-[0.14em] text-[#E5CC9F] transition hover:bg-[#C6A46A] hover:text-[#192B35]"
+                        >
+                          BOOK NOW
+                        </a>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -532,14 +550,16 @@ export default function Home() {
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {facilities.map((facility, idx) => (
               <article key={facility.id} className="group min-w-0">
-                <div className="overflow-hidden rounded-[16px] border border-[#E2D8C8]">
-                  <img
+                <div className="relative h-[190px] overflow-hidden rounded-[16px] border border-[#E2D8C8] md:h-[210px]">
+                  <Image
                     src={
                       facility.image ||
                       "https://images.unsplash.com/photo-1414235077428-338989a2e8c0?w=900&q=85"
                     }
                     alt={facility.name}
-                    className="h-[190px] w-full object-cover transition duration-700 group-hover:scale-105 md:h-[210px]"
+                    fill
+                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                    className="object-cover transition duration-700 group-hover:scale-105"
                   />
                 </div>
 
@@ -668,11 +688,12 @@ export default function Home() {
             <p className="mb-5 text-[10px] font-semibold tracking-[0.22em] text-[#E5CC9F]">
               GET IN TOUCH
             </p>
-            <p className="text-xs leading-7 text-white/85">
-              For reservations and enquiries,
-              <br />
-              please contact our hotel team.
-            </p>
+            <div className="space-y-2 text-xs leading-6 text-white/85">
+              <p>Jl. Merdeka Raya No. 88, Bandung 40111</p>
+              <p>Phone: +62 22 4208 8800</p>
+              <p>Email: reservations@scajayahotel.id</p>
+              <p className="text-white/70">24-Hour Front Desk &amp; Concierge</p>
+            </div>
             <a
               href="#booking"
               className="mt-5 inline-flex min-h-[44px] items-center border-b border-[#C6A46A] pb-1.5 text-[10px] font-semibold tracking-[0.16em] text-[#E5CC9F]"

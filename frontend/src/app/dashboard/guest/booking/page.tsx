@@ -12,8 +12,11 @@ import {
   diffNights,
   formatRupiah,
   formatShortDate,
+  getRoomTypeAvailability,
   listRoomTypes,
   todayIso,
+  useHotelRefreshSignal,
+  type RoomTypeAvailabilityItem,
   type RoomTypeItem,
 } from "@/lib/hotelService";
 
@@ -37,7 +40,10 @@ function BookingContent() {
   const [specialRequests, setSpecialRequests] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"bank_transfer" | "cash">("bank_transfer");
 
+  const refreshSignal = useHotelRefreshSignal();
   const [loadingRooms, setLoadingRooms] = useState(true);
+  const [availabilityMap, setAvailabilityMap] = useState<Record<string, number> | null>(null);
+  const [checkingAvail, setCheckingAvail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -78,15 +84,57 @@ function BookingContent() {
   const nights = diffNights(checkInDate, checkOutDate);
   const ratePerNight = selectedRoomType?.ratePerNight ?? 0;
   const totalAmount = ratePerNight * nights * roomCount;
+  const availableRoomsCount =
+    selectedRoomType && availabilityMap ? (availabilityMap[selectedRoomType.id] ?? 0) : null;
+  const insufficientRooms =
+    availableRoomsCount !== null && availableRoomsCount < roomCount;
+
+  useEffect(() => {
+    if (nights <= 0) {
+      return;
+    }
+
+    let cancelled = false;
+    Promise.resolve()
+      .then(() => {
+        if (!cancelled) setCheckingAvail(true);
+        return getRoomTypeAvailability({
+          checkInDate,
+          checkOutDate,
+          guests: 1,
+        });
+      })
+      .then((list: RoomTypeAvailabilityItem[]) => {
+        if (cancelled) return;
+        const map: Record<string, number> = {};
+        for (const item of list) {
+          map[item.id] = item.availableRooms;
+        }
+        setAvailabilityMap(map);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailabilityMap(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingAvail(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [checkInDate, checkOutDate, nights, refreshSignal]);
 
   const roomTypeOptions = useMemo(
     () =>
       roomTypes.map((rt) => ({
         value: rt.id,
         label: `${rt.name} (${formatRupiah(rt.ratePerNight)}/night)`,
-        hint: `Max ${rt.capacity} guests`,
+        hint:
+          availabilityMap && typeof availabilityMap[rt.id] === "number"
+            ? `${availabilityMap[rt.id]} avail · Max ${rt.capacity}`
+            : `Max ${rt.capacity} guests`,
       })),
-    [roomTypes],
+    [roomTypes, availabilityMap],
   );
 
   async function handleConfirmBooking() {
@@ -97,6 +145,14 @@ function BookingContent() {
     }
     if (nights <= 0) {
       setErrorMsg("Check-out date must be after check-in date.");
+      return;
+    }
+    if (availableRoomsCount !== null && availableRoomsCount < roomCount) {
+      setErrorMsg(
+        availableRoomsCount === 0
+          ? `${selectedRoomType.name} is sold out for ${formatShortDate(checkInDate)} → ${formatShortDate(checkOutDate)}.`
+          : `Only ${availableRoomsCount} ${selectedRoomType.name} unit(s) available for the selected dates.`,
+      );
       return;
     }
     if (adults + children > selectedRoomType.capacity * roomCount) {
@@ -181,6 +237,27 @@ function BookingContent() {
                       placeholder={loadingRooms ? "Loading room types..." : "Choose a room type"}
                       ariaLabel="Select room type"
                     />
+                    {selectedRoomType && nights > 0 && (
+                      <p
+                        className={`mt-2 text-xs font-medium ${
+                          checkingAvail
+                            ? "text-gray-500"
+                            : insufficientRooms
+                              ? "text-[#9F3D31]"
+                              : "text-[#35553A]"
+                        }`}
+                      >
+                        {checkingAvail
+                          ? "Checking live room availability..."
+                          : availableRoomsCount === null
+                            ? ""
+                            : availableRoomsCount === 0
+                              ? "Sold out for selected dates. Choose different dates or another room type."
+                              : insufficientRooms
+                                ? `Only ${availableRoomsCount} room(s) available for these dates (you requested ${roomCount}).`
+                                : `${availableRoomsCount} room(s) available for your selected dates.`}
+                      </p>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -398,11 +475,22 @@ function BookingContent() {
 
                 <button
                   type="button"
-                  disabled={submitting || loadingRooms || !selectedRoomType || nights <= 0}
+                  disabled={
+                    submitting ||
+                    loadingRooms ||
+                    checkingAvail ||
+                    !selectedRoomType ||
+                    nights <= 0 ||
+                    insufficientRooms
+                  }
                   onClick={handleConfirmBooking}
                   className="mt-6 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#C6A46A] px-4 py-3.5 text-center text-xs font-semibold tracking-[0.14em] text-[#192B35] transition hover:bg-[#D5B77F] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-8 sm:px-5 sm:py-4"
                 >
-                  {submitting ? "CREATING RESERVATION..." : "CREATE RESERVATION & PROCEED"}
+                  {submitting
+                    ? "CREATING RESERVATION..."
+                    : insufficientRooms
+                      ? "NOT ENOUGH ROOMS AVAILABLE"
+                      : "CREATE RESERVATION & PROCEED"}
                 </button>
               </div>
 

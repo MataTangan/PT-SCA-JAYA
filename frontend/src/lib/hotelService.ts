@@ -85,6 +85,7 @@ export interface PaymentRecordItem {
   method: PaymentMethod | null;
   paidAt: string | null;
   notes: string | null;
+  proofDataUrl?: string | null;
 }
 
 export interface ReservationItem {
@@ -174,6 +175,7 @@ export interface RevenueReportData {
 }
 
 interface DemoUserRecord extends UserAccountItem {
+  passwordHash?: string;
   password?: string;
 }
 
@@ -499,7 +501,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000013",
       role: "superadmin",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "22222222-2222-4222-8222-222222222203",
@@ -508,7 +509,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000012",
       role: "admin",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "22222222-2222-4222-8222-222222222201",
@@ -517,7 +517,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000010",
       role: "receptionist",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "22222222-2222-4222-8222-222222222202",
@@ -526,7 +525,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000011",
       role: "housekeeping",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "11111111-1111-4111-8111-111111111104",
@@ -535,7 +533,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000004",
       role: "user",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "11111111-1111-4111-8111-111111111101",
@@ -544,7 +541,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000001",
       role: "guest",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "11111111-1111-4111-8111-111111111102",
@@ -553,7 +549,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000002",
       role: "guest",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
     {
       id: "11111111-1111-4111-8111-111111111103",
@@ -562,7 +557,6 @@ function createInitialDemoState(): DemoStoreState {
       phone: "081200000003",
       role: "guest",
       isActive: true,
-      password: SEEDED_PASSWORD,
     },
   ];
 
@@ -924,6 +918,44 @@ function nextDemoId(store: DemoStoreState, prefix: string): string {
   return `${prefix}-${Date.now()}-${store.sequence}`;
 }
 
+async function hashDemoPassword(plain: string): Promise<string> {
+  const salted = `sca-demo-v1:${plain}`;
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(salted);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", encoded);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    return `sha256:${hex}`;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < salted.length; i += 1) {
+    hash ^= salted.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `demo:${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+async function verifyDemoPassword(
+  user: DemoUserRecord,
+  candidate: string,
+): Promise<{ valid: boolean; migrated: boolean }> {
+  if (user.passwordHash) {
+    const candidateHash = await hashDemoPassword(candidate);
+    return { valid: candidateHash === user.passwordHash, migrated: false };
+  }
+  if (user.password !== undefined) {
+    const valid = candidate === user.password;
+    if (valid) {
+      user.passwordHash = await hashDemoPassword(candidate);
+      delete user.password;
+      return { valid: true, migrated: true };
+    }
+    return { valid: false, migrated: false };
+  }
+  return { valid: candidate === SEEDED_PASSWORD, migrated: false };
+}
+
 export async function signInAccount(
   email: string,
   password: string,
@@ -954,15 +986,20 @@ export async function signInAccount(
   const matchedUser = store.users.find((u) => u.email.toLowerCase() === normalizedEmail);
   const seededFallback = findSeededAccountByEmail(normalizedEmail);
 
-  const expectedPassword = matchedUser?.password ?? SEEDED_PASSWORD;
   if (matchedUser) {
     if (!matchedUser.isActive) {
       throw new Error("This account is currently inactive. Contact an administrator.");
     }
-    if (password !== expectedPassword) {
+    const { valid, migrated } = await verifyDemoPassword(matchedUser, password);
+    if (!valid) {
       throw new Error(
-        `Invalid password for ${matchedUser.email}. Demo password is ${SEEDED_PASSWORD}.`,
+        matchedUser.passwordHash
+          ? "Invalid email or password."
+          : `Invalid password for ${matchedUser.email}. Demo password is ${SEEDED_PASSWORD}.`,
       );
+    }
+    if (migrated) {
+      writeDemoStore(store);
     }
     const session: AuthSession = {
       id: matchedUser.id,
@@ -1054,6 +1091,7 @@ export async function signUpAccount(input: {
   }
 
   const newId = nextDemoId(store, "usr");
+  const passwordHash = await hashDemoPassword(input.password);
   const newUser: DemoUserRecord = {
     id: newId,
     fullName,
@@ -1061,7 +1099,7 @@ export async function signUpAccount(input: {
     phone,
     role: "user",
     isActive: true,
-    password: input.password,
+    passwordHash,
   };
   store.users.push(newUser);
   writeDemoStore(store);
@@ -1087,7 +1125,7 @@ export async function requestPasswordRecovery(email: string): Promise<string> {
   const client = getSupabaseClient();
   if (client) {
     const redirectTo =
-      typeof window !== "undefined" ? `${window.location.origin}/login` : undefined;
+      typeof window !== "undefined" ? `${window.location.origin}/reset-password` : undefined;
     const { error } = await client.auth.resetPasswordForEmail(normalized, {
       redirectTo,
     });
@@ -1098,6 +1136,63 @@ export async function requestPasswordRecovery(email: string): Promise<string> {
   }
 
   return `Demo mode active: email reset links are simulated locally. Seeded accounts use "${SEEDED_PASSWORD}".`;
+}
+
+export async function updateOwnPassword(input: {
+  currentPassword?: string;
+  newPassword: string;
+}): Promise<void> {
+  const newPassword = input.newPassword;
+  if (!newPassword || newPassword.length < 8) {
+    throw new Error("New password must contain at least 8 characters.");
+  }
+
+  const client = getSupabaseClient();
+  if (client) {
+    const { error } = await client.auth.updateUser({ password: newPassword });
+    if (error) {
+      throw new Error(resolveFriendlyError(error, "Unable to update password."));
+    }
+    return;
+  }
+
+  const session = getAuthSession();
+  if (!session) {
+    throw new Error("Authentication required.");
+  }
+
+  const store = readDemoStore();
+  let target = store.users.find(
+    (u) => u.id === session.id || u.email.toLowerCase() === session.email.toLowerCase(),
+  );
+  if (!target) {
+    const seeded = findSeededAccountByEmail(session.email);
+    if (seeded) {
+      target = {
+        id: seeded.id,
+        fullName: seeded.name,
+        email: seeded.email,
+        phone: seeded.phone,
+        role: seeded.role,
+        isActive: true,
+      };
+      store.users.push(target);
+    }
+  }
+  if (!target) {
+    throw new Error("Account record not found.");
+  }
+
+  if (input.currentPassword !== undefined) {
+    const { valid } = await verifyDemoPassword(target, input.currentPassword);
+    if (!valid) {
+      throw new Error("Current password is incorrect.");
+    }
+  }
+
+  target.passwordHash = await hashDemoPassword(newPassword);
+  delete target.password;
+  writeDemoStore(store);
 }
 
 export async function updateOwnProfile(input: {
@@ -1613,6 +1708,25 @@ export async function createReservation(input: {
     );
   }
 
+  const availableUnits = store.rooms.filter((room) => {
+    if (!room.isActive || room.roomTypeId !== rt.id) return false;
+    const hasOverlap = store.allocations.some(
+      (alloc) =>
+        alloc.roomId === room.id &&
+        alloc.releasedAt === null &&
+        alloc.checkInDate < input.checkOutDate &&
+        input.checkInDate < alloc.checkOutDate,
+    );
+    return !hasOverlap;
+  }).length;
+  if (availableUnits < roomCount) {
+    throw new Error(
+      availableUnits === 0
+        ? `${rt.name} is sold out for the selected dates.`
+        : `Only ${availableUnits} ${rt.name} unit(s) available for the selected dates.`,
+    );
+  }
+
   let guest = store.users.find(
     (u) => u.id === session.id || u.email.toLowerCase() === session.email.toLowerCase(),
   );
@@ -1672,6 +1786,7 @@ export async function submitOwnPayment(input: {
   reservationId: string;
   method: PaymentMethod;
   notes?: string | null;
+  proofDataUrl?: string | null;
 }): Promise<PaymentRecordItem> {
   const client = getSupabaseClient();
   if (client) {
@@ -1714,6 +1829,9 @@ export async function submitOwnPayment(input: {
   payment.method = input.method;
   if (input.notes?.trim()) {
     payment.notes = input.notes.trim();
+  }
+  if (input.proofDataUrl) {
+    payment.proofDataUrl = input.proofDataUrl;
   }
   writeDemoStore(store);
   return { ...payment };
@@ -2362,22 +2480,126 @@ export async function saveRoomTypeAndRate(input: {
     }
 
     const today = todayIso();
-    await client
+    const { data: activeRates, error: activeRatesError } = await client
       .from("room_rates")
-      .update({ is_active: false, valid_to: today })
+      .select("id, valid_from")
       .eq("room_type_id", typeId)
       .eq("is_active", true);
+    if (activeRatesError) {
+      throw new Error(resolveFriendlyError(activeRatesError, "Unable to inspect room rates."));
+    }
 
-    const { error: rateError } = await client.from("room_rates").insert({
-      room_type_id: typeId,
-      rate_per_night: input.ratePerNight,
-      currency: "IDR",
-      valid_from: today,
-      valid_to: null,
-      is_active: true,
-    });
-    if (rateError) {
-      throw new Error(resolveFriendlyError(rateError, "Unable to update room rate."));
+    const sameOrFutureRate = (activeRates ?? []).find((r) => String(r.valid_from) >= today);
+    const olderRateIds = (activeRates ?? [])
+      .filter((r) => String(r.valid_from) < today)
+      .map((r) => String(r.id));
+
+    if (olderRateIds.length > 0) {
+      const { error: deactivateError } = await client
+        .from("room_rates")
+        .update({ is_active: false, valid_to: today })
+        .in("id", olderRateIds);
+      if (deactivateError) {
+        throw new Error(
+          resolveFriendlyError(deactivateError, "Unable to close previous room rate."),
+        );
+      }
+    }
+
+    if (sameOrFutureRate) {
+      const { error: updateRateError } = await client
+        .from("room_rates")
+        .update({ rate_per_night: input.ratePerNight })
+        .eq("id", sameOrFutureRate.id);
+      if (updateRateError) {
+        throw new Error(resolveFriendlyError(updateRateError, "Unable to update room rate."));
+      }
+    } else {
+      const { error: rateError } = await client.from("room_rates").insert({
+        room_type_id: typeId,
+        rate_per_night: input.ratePerNight,
+        currency: "IDR",
+        valid_from: today,
+        valid_to: null,
+        is_active: true,
+      });
+      if (rateError) {
+        throw new Error(resolveFriendlyError(rateError, "Unable to update room rate."));
+      }
+    }
+
+    const cleanFacilities = Array.from(
+      new Set(input.facilities.map((f) => f.trim()).filter(Boolean)),
+    );
+    if (cleanFacilities.length > 0) {
+      const facilityIds: string[] = [];
+      const { data: existingFacilities } = await client.from("facilities").select("id, code, name");
+      const byCode = new Map<string, string>();
+      const byName = new Map<string, string>();
+      for (const row of existingFacilities ?? []) {
+        byCode.set(String(row.code), String(row.id));
+        byName.set(String(row.name).trim().toLowerCase(), String(row.id));
+      }
+
+      for (const facName of cleanFacilities) {
+        const existingId = byName.get(facName.toLowerCase());
+        if (existingId) {
+          facilityIds.push(existingId);
+          continue;
+        }
+        const rawCode = facName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "");
+        const facCode = rawCode || `fac_${Date.now()}`;
+        const codeId = byCode.get(facCode);
+        if (codeId) {
+          facilityIds.push(codeId);
+          continue;
+        }
+        const { data: insertedFac, error: facInsertError } = await client
+          .from("facilities")
+          .insert({
+            code: facCode,
+            name: facName,
+            category: "room",
+            is_active: true,
+          })
+          .select("id")
+          .single();
+        if (!facInsertError && insertedFac) {
+          const newFacId = String(insertedFac.id);
+          byCode.set(facCode, newFacId);
+          byName.set(facName.toLowerCase(), newFacId);
+          facilityIds.push(newFacId);
+        }
+      }
+
+      if (facilityIds.length > 0) {
+        const { data: currentLinks } = await client
+          .from("room_type_facilities")
+          .select("facility_id")
+          .eq("room_type_id", typeId);
+        const linkedSet = new Set((currentLinks ?? []).map((l) => String(l.facility_id)));
+        const missingLinks = facilityIds
+          .filter((fid) => !linkedSet.has(fid))
+          .map((fid) => ({ room_type_id: typeId, facility_id: fid }));
+        if (missingLinks.length > 0) {
+          await client.from("room_type_facilities").insert(missingLinks);
+        }
+        if (isSuperAdminRole(getAuthSession()?.role)) {
+          const desiredSet = new Set(facilityIds);
+          const staleIds = Array.from(linkedSet).filter((fid) => !desiredSet.has(fid));
+          if (staleIds.length > 0) {
+            await client
+              .from("room_type_facilities")
+              .delete()
+              .eq("room_type_id", typeId)
+              .in("facility_id", staleIds)
+              .then(() => undefined, () => undefined);
+          }
+        }
+      }
     }
     return;
   }
@@ -2562,7 +2784,6 @@ export async function saveUserAccount(input: {
       phone,
       role: input.role,
       isActive: input.isActive,
-      password: SEEDED_PASSWORD,
     });
   }
   writeDemoStore(store);
@@ -2705,21 +2926,12 @@ export async function getRevenueReport(input: {
 
   const client = getSupabaseClient();
   if (client) {
-    const { data, error } = await client.rpc("report_revenue", {
+    const { error } = await client.rpc("report_revenue", {
       p_from: input.from,
       p_to: exclusiveEnd,
     });
-    if (!error && data && typeof data === "object") {
-      const obj = data as Record<string, unknown>;
-      return {
-        from: input.from,
-        to: input.to,
-        reservationsCreated: Number(obj.reservations_created ?? matchingReservations.length),
-        grossReservationValue: Number(obj.gross_reservation_value ?? 0),
-        paidAmount: Number(obj.paid_amount ?? 0),
-        unpaidAmount: Number(obj.unpaid_amount ?? 0),
-        transactions: matchingReservations,
-      };
+    if (error) {
+      throw new Error(resolveFriendlyError(error, "Unable to load revenue report."));
     }
   }
 

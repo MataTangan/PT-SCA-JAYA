@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
   deleteUserAccount,
@@ -124,6 +125,7 @@ export default function AdminUsersPage() {
   const [search, setSearch] = useState("");
   const [filterRole, setFilterRole] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [page, setPage] = useState(1);
 
   const [feedback, setFeedback] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -199,6 +201,11 @@ export default function AdminUsersPage() {
       return matchesSearch && matchesRole && matchesStatus;
     });
   }, [users, search, filterRole, filterStatus]);
+
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedUsers = filteredUsers.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const activeUsers = users.filter((user) => user.isActive).length;
   const inactiveUsers = users.filter((user) => !user.isActive).length;
@@ -368,14 +375,20 @@ export default function AdminUsersPage() {
                 type="text"
                 placeholder="Search name, email, or phone number..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[260px]"
               />
 
               <SelectDropdown
                 ariaLabel="Filter by role"
                 value={filterRole}
-                onChange={setFilterRole}
+                onChange={(val) => {
+                  setFilterRole(val);
+                  setPage(1);
+                }}
                 options={ROLE_FILTER_OPTIONS}
                 className="w-full sm:w-[175px]"
               />
@@ -383,7 +396,10 @@ export default function AdminUsersPage() {
               <SelectDropdown
                 ariaLabel="Filter by status"
                 value={filterStatus}
-                onChange={setFilterStatus}
+                onChange={(val) => {
+                  setFilterStatus(val);
+                  setPage(1);
+                }}
                 options={STATUS_FILTER_OPTIONS}
                 className="w-full sm:w-[165px]"
               />
@@ -419,14 +435,16 @@ export default function AdminUsersPage() {
                         Loading users...
                       </td>
                     </tr>
-                  ) : filteredUsers.length > 0 ? (
-                    filteredUsers.map((user, index) => {
+                  ) : paginatedUsers.length > 0 ? (
+                    paginatedUsers.map((user, index) => {
                       const editable = canEditAccount(user);
                       const confirming = confirmDeleteUserId === user.id;
 
                       return (
                         <tr key={user.id} className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]">
-                          <td className="px-2 py-4 text-[#615A50]">{index + 1}</td>
+                          <td className="px-2 py-4 text-[#615A50]">
+                            {(safePage - 1) * pageSize + index + 1}
+                          </td>
                           <td className="break-words px-2 py-4 font-semibold text-[#192B35]">
                             {user.fullName}
                           </td>
@@ -507,9 +525,14 @@ export default function AdminUsersPage() {
               </table>
             </div>
 
-            <p className="mt-4 text-xs text-[#6E655A]">
-              Showing {filteredUsers.length} of {users.length} users.
-            </p>
+            <Pagination
+              currentPage={safePage}
+              totalItems={filteredUsers.length}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              itemLabel="users"
+              className="mt-4"
+            />
           </section>
         </main>
       </div>

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import AdminSidebar from "@/components/admin/Sidebar";
 import AdminTopbar from "@/components/admin/Topbar";
+import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import { downloadCsv, formatExportTimestamp, type CsvColumn } from "@/lib/exportReport";
 import {
@@ -91,6 +92,8 @@ export default function AdminReportsPage() {
 
   const [search, setSearch] = useState("");
   const [paymentFilter, setPaymentFilter] = useState("all");
+  const [occPage, setOccPage] = useState(1);
+  const [txPage, setTxPage] = useState(1);
   const [dateError, setDateError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [exportStatus, setExportStatus] = useState("");
@@ -166,6 +169,22 @@ export default function AdminReportsPage() {
     };
   }, [filteredTransactions]);
 
+  const occPageSize = 10;
+  const totalOccPages = Math.max(1, Math.ceil(filteredOccupancyRows.length / occPageSize));
+  const safeOccPage = Math.min(occPage, totalOccPages);
+  const paginatedOccupancyRows = filteredOccupancyRows.slice(
+    (safeOccPage - 1) * occPageSize,
+    safeOccPage * occPageSize,
+  );
+
+  const txPageSize = 5;
+  const totalTxPages = Math.max(1, Math.ceil(filteredTransactions.length / txPageSize));
+  const safeTxPage = Math.min(txPage, totalTxPages);
+  const paginatedTransactions = filteredTransactions.slice(
+    (safeTxPage - 1) * txPageSize,
+    safeTxPage * txPageSize,
+  );
+
   function applyDateFilter() {
     if (!startDate || !endDate) {
       setDateError("Start and end dates are required.");
@@ -179,6 +198,8 @@ export default function AdminReportsPage() {
     setDateError("");
     setExportStatus("");
     setLoading(true);
+    setOccPage(1);
+    setTxPage(1);
     setAppliedStart(startDate);
     setAppliedEnd(endDate);
   }
@@ -343,6 +364,7 @@ export default function AdminReportsPage() {
                 onClick={() => {
                   setActiveTab("occupancy");
                   setSearch("");
+                  setOccPage(1);
                   setExportStatus("");
                 }}
                 className={`min-h-[44px] rounded-xl border px-4 py-2.5 text-sm font-semibold transition sm:px-5 ${
@@ -360,6 +382,7 @@ export default function AdminReportsPage() {
                   onClick={() => {
                     setActiveTab("transactions");
                     setSearch("");
+                    setTxPage(1);
                     setExportStatus("");
                   }}
                   className={`min-h-[44px] rounded-xl border px-4 py-2.5 text-sm font-semibold transition sm:px-5 ${
@@ -409,7 +432,10 @@ export default function AdminReportsPage() {
                     type="text"
                     placeholder="Filter by date (YYYY-MM-DD)..."
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setOccPage(1);
+                    }}
                     className="min-h-[44px] w-full max-w-none rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm outline-none focus:border-[#C6A46A] sm:max-w-[280px]"
                   />
                 </div>
@@ -434,8 +460,8 @@ export default function AdminReportsPage() {
                             Calculating occupancy report...
                           </td>
                         </tr>
-                      ) : filteredOccupancyRows.length > 0 ? (
-                        filteredOccupancyRows.map((item) => (
+                      ) : paginatedOccupancyRows.length > 0 ? (
+                        paginatedOccupancyRows.map((item) => (
                           <tr key={item.date} className="transition hover:bg-[#FAF7F1]">
                             <td className="px-3 py-4 font-medium text-[#192B35]">{item.date}</td>
                             <td className="px-3 py-4 text-[#192B35]">{item.occupied}</td>
@@ -454,6 +480,17 @@ export default function AdminReportsPage() {
                     </tbody>
                   </table>
                 </div>
+
+                {!loading && (
+                  <Pagination
+                    currentPage={safeOccPage}
+                    totalItems={filteredOccupancyRows.length}
+                    pageSize={occPageSize}
+                    onPageChange={setOccPage}
+                    itemLabel="days"
+                    className="mt-4"
+                  />
+                )}
               </>
             )}
 
@@ -489,14 +526,20 @@ export default function AdminReportsPage() {
                     type="text"
                     placeholder="Search reservation code, guest, or room type..."
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setTxPage(1);
+                    }}
                     className="min-h-[44px] w-full rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm outline-none focus:border-[#C6A46A] sm:w-[290px]"
                   />
 
                   <SelectDropdown
                     ariaLabel="Filter payment status"
                     value={paymentFilter}
-                    onChange={setPaymentFilter}
+                    onChange={(val) => {
+                      setPaymentFilter(val);
+                      setTxPage(1);
+                    }}
                     options={PAYMENT_FILTER_OPTIONS}
                     className="w-full sm:w-[190px]"
                   />
@@ -524,8 +567,8 @@ export default function AdminReportsPage() {
                             Loading financial transactions...
                           </td>
                         </tr>
-                      ) : filteredTransactions.length > 0 ? (
-                        filteredTransactions.map((item) => {
+                      ) : paginatedTransactions.length > 0 ? (
+                        paginatedTransactions.map((item) => {
                           const isPaid = item.payment?.status === "paid";
                           return (
                             <tr key={item.id} className="transition hover:bg-[#FAF7F1]">
@@ -577,6 +620,17 @@ export default function AdminReportsPage() {
                     </tbody>
                   </table>
                 </div>
+
+                {!loading && (
+                  <Pagination
+                    currentPage={safeTxPage}
+                    totalItems={filteredTransactions.length}
+                    pageSize={txPageSize}
+                    onPageChange={setTxPage}
+                    itemLabel="transactions"
+                    className="mt-4"
+                  />
+                )}
               </>
             )}
 

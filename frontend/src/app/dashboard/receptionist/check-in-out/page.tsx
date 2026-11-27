@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Sidebar from "@/components/receptionist/Sidebar";
 import Topbar from "@/components/receptionist/Topbar";
+import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
   checkInReservation,
@@ -44,6 +45,7 @@ export default function CheckInOutPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [page, setPage] = useState(1);
   const [actionBusy, setActionBusy] = useState(false);
   const [modalError, setModalError] = useState("");
   const [modalFeedback, setModalFeedback] = useState("");
@@ -105,6 +107,11 @@ export default function CheckInOutPage() {
       return matchesSearch && matchesStatus;
     });
   }, [stayCandidates, search, filterStatus]);
+
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(filteredStays.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedStays = filteredStays.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const selectedStay = useMemo(
     () => reservations.find((r) => r.id === selectedId) ?? null,
@@ -225,7 +232,10 @@ export default function CheckInOutPage() {
                   <input
                     type="text"
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => {
+                      setSearch(event.target.value);
+                      setPage(1);
+                    }}
                     placeholder="Search by booking code, guest name, or room number..."
                     className="h-11 w-full min-w-0 flex-1 rounded-xl border border-[#E5D9C8] bg-[#F7F3EC] px-3.5 text-sm text-[#192B35] outline-none transition focus:border-[#C6A46A]"
                   />
@@ -233,7 +243,10 @@ export default function CheckInOutPage() {
                   <div className="w-full sm:w-56">
                     <SelectDropdown
                       value={filterStatus}
-                      onChange={setFilterStatus}
+                      onChange={(val) => {
+                        setFilterStatus(val);
+                        setPage(1);
+                      }}
                       options={STATUS_FILTER_OPTIONS}
                       ariaLabel="Filter check-in and check-out list"
                     />
@@ -257,7 +270,7 @@ export default function CheckInOutPage() {
 
                     <tbody className="divide-y divide-gray-100">
                       {!loading &&
-                        filteredStays.map((stay) => (
+                        paginatedStays.map((stay) => (
                           <tr key={stay.id} className="transition hover:bg-[#FAF8F4]">
                             <td className="px-4 py-4 font-semibold text-[#192B35]">
                               {stay.reservationCode}
@@ -334,6 +347,17 @@ export default function CheckInOutPage() {
                     </tbody>
                   </table>
                 </div>
+
+                {!loading && (
+                  <Pagination
+                    currentPage={safePage}
+                    totalItems={filteredStays.length}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    itemLabel="stays"
+                    className="mt-4"
+                  />
+                )}
               </div>
             </div>
           </section>
