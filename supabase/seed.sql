@@ -315,6 +315,52 @@ join public.facilities f on f.code = mapping.facility_code
 on conflict do nothing;
 
 -- ---------------------------------------------------------------------------
+-- Paid additional services (separated from room categories & free facilities)
+-- ---------------------------------------------------------------------------
+insert into public.additional_services (
+  id, code, name, category, description, price, pricing_unit, currency, image_url, is_active
+) values
+  (
+    '91000000-0000-4000-8000-000000000001', 'breakfast', 'Buffet Breakfast Package',
+    'dining', 'Daily international and Nusantara breakfast buffet for registered guests.',
+    125000.00, 'per_night', 'IDR',
+    'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=900&q=85', true
+  ),
+  (
+    '91000000-0000-4000-8000-000000000002', 'spa', 'Signature Aromatherapy Spa',
+    'wellness', '60-minute relaxing full-body aromatherapy treatment at our wellness lounge.',
+    350000.00, 'per_stay', 'IDR',
+    'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?w=900&q=85', true
+  ),
+  (
+    '91000000-0000-4000-8000-000000000003', 'meeting_hall', 'Function & Meeting Hall Rental',
+    'event', 'Half-day private meeting or banquet hall equipped with projector, audio, and coffee break.',
+    2500000.00, 'per_event', 'IDR',
+    'https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=900&q=85', true
+  ),
+  (
+    '91000000-0000-4000-8000-000000000004', 'airport_transfer', 'Private Airport Transfer',
+    'transport', 'Dedicated private chauffeur pick-up or drop-off between the airport and hotel.',
+    250000.00, 'per_stay', 'IDR',
+    null, true
+  ),
+  (
+    '91000000-0000-4000-8000-000000000005', 'extra_bed', 'Extra Bed & Linen Set',
+    'comfort', 'Foldable premium extra bed with fresh pillows and linen per night.',
+    200000.00, 'per_night', 'IDR',
+    null, true
+  )
+on conflict (code) do update
+set name = excluded.name,
+    category = excluded.category,
+    description = excluded.description,
+    price = excluded.price,
+    pricing_unit = excluded.pricing_unit,
+    currency = excluded.currency,
+    image_url = excluded.image_url,
+    is_active = excluded.is_active;
+
+-- ---------------------------------------------------------------------------
 -- Physical rooms
 -- ---------------------------------------------------------------------------
 insert into public.rooms (id, room_number, room_type_id, floor, notes) values
@@ -357,64 +403,120 @@ on conflict (id) do nothing;
 -- ---------------------------------------------------------------------------
 insert into public.reservations (
   id, reservation_code, guest_id, room_type_id, check_in_date, check_out_date,
-  nights, room_count, adults, children, status, rate_per_night, total_amount,
+  nights, room_count, adults, children, status, rate_per_night, services_total, total_amount,
   created_by
 ) values
   (
     '40000000-0000-4000-8000-000000000001', 'SEED-001',
     '11111111-1111-4111-8111-111111111101', '10000000-0000-4000-8000-000000000001',
-    current_date + 7, current_date + 9, 2, 1, 2, 0, 'pending', 450000.00, 900000.00,
+    current_date + 7, current_date + 9, 2, 1, 2, 0, 'pending', 450000.00, 0.00, 900000.00,
     '11111111-1111-4111-8111-111111111101'
   ),
   (
     '40000000-0000-4000-8000-000000000002', 'SEED-002',
     '11111111-1111-4111-8111-111111111102', '10000000-0000-4000-8000-000000000002',
-    current_date + 14, current_date + 16, 2, 1, 2, 0, 'confirmed', 750000.00, 1500000.00,
+    current_date + 14, current_date + 16, 2, 1, 2, 0, 'confirmed', 750000.00, 0.00, 1500000.00,
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '40000000-0000-4000-8000-000000000003', 'SEED-003',
     '11111111-1111-4111-8111-111111111103', '10000000-0000-4000-8000-000000000002',
-    current_date - 1, current_date + 2, 3, 1, 1, 1, 'confirmed', 750000.00, 2250000.00,
+    current_date - 1, current_date + 2, 3, 1, 1, 1, 'confirmed', 750000.00, 0.00, 2250000.00,
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '40000000-0000-4000-8000-000000000004', 'SEED-004',
     '11111111-1111-4111-8111-111111111101', '10000000-0000-4000-8000-000000000001',
-    current_date - 10, current_date - 7, 3, 1, 1, 0, 'confirmed', 450000.00, 1350000.00,
+    current_date - 10, current_date - 7, 3, 1, 1, 0, 'confirmed', 450000.00, 0.00, 1350000.00,
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '40000000-0000-4000-8000-000000000005', 'SEED-005',
     '11111111-1111-4111-8111-111111111102', '10000000-0000-4000-8000-000000000003',
-    current_date - 5, current_date - 3, 2, 1, 2, 0, 'pending', 1500000.00, 3000000.00,
+    current_date - 5, current_date - 3, 2, 1, 2, 0, 'pending', 1500000.00, 0.00, 3000000.00,
     '11111111-1111-4111-8111-111111111102'
   ),
   (
     '40000000-0000-4000-8000-000000000006', 'SEED-006',
     '11111111-1111-4111-8111-111111111104', '10000000-0000-4000-8000-000000000001',
-    current_date + 20, current_date + 22, 2, 1, 1, 0, 'pending', 450000.00, 900000.00,
+    current_date + 20, current_date + 22, 2, 1, 1, 0, 'pending', 450000.00, 0.00, 900000.00,
     '11111111-1111-4111-8111-111111111104'
   ),
   (
     '40000000-0000-4000-8000-000000000007', 'SEED-007',
     '11111111-1111-4111-8111-111111111101', '10000000-0000-4000-8000-000000000001',
-    current_date - 25, current_date - 23, 2, 1, 2, 0, 'confirmed', 450000.00, 900000.00,
+    current_date - 25, current_date - 23, 2, 1, 2, 0, 'confirmed', 450000.00, 500000.00, 1400000.00,
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '40000000-0000-4000-8000-000000000008', 'SEED-008',
     '11111111-1111-4111-8111-111111111102', '10000000-0000-4000-8000-000000000002',
-    current_date - 20, current_date - 18, 2, 1, 2, 0, 'confirmed', 750000.00, 1500000.00,
+    current_date - 20, current_date - 18, 2, 1, 2, 0, 'confirmed', 750000.00, 600000.00, 2100000.00,
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '40000000-0000-4000-8000-000000000009', 'SEED-009',
     '11111111-1111-4111-8111-111111111104', '10000000-0000-4000-8000-000000000003',
-    current_date - 15, current_date - 13, 2, 1, 3, 1, 'confirmed', 1500000.00, 3000000.00,
+    current_date - 15, current_date - 13, 2, 1, 3, 1, 'confirmed', 1500000.00, 2500000.00, 5500000.00,
     '22222222-2222-4222-8222-222222222201'
   )
 on conflict (id) do nothing;
+
+-- Paid additional service line items for seeded reservations
+insert into public.reservation_services (
+  id, reservation_id, service_id, service_name, service_category,
+  pricing_unit, unit_price, quantity, subtotal
+) values
+  (
+    '92000000-0000-4000-8000-000000000001',
+    '40000000-0000-4000-8000-000000000007',
+    '91000000-0000-4000-8000-000000000001',
+    'Buffet Breakfast Package', 'dining', 'per_night', 125000.00, 2, 250000.00
+  ),
+  (
+    '92000000-0000-4000-8000-000000000002',
+    '40000000-0000-4000-8000-000000000007',
+    '91000000-0000-4000-8000-000000000004',
+    'Private Airport Transfer', 'transport', 'per_stay', 250000.00, 1, 250000.00
+  ),
+  (
+    '92000000-0000-4000-8000-000000000003',
+    '40000000-0000-4000-8000-000000000008',
+    '91000000-0000-4000-8000-000000000001',
+    'Buffet Breakfast Package', 'dining', 'per_night', 125000.00, 2, 250000.00
+  ),
+  (
+    '92000000-0000-4000-8000-000000000004',
+    '40000000-0000-4000-8000-000000000008',
+    '91000000-0000-4000-8000-000000000002',
+    'Signature Aromatherapy Spa', 'wellness', 'per_stay', 350000.00, 1, 350000.00
+  ),
+  (
+    '92000000-0000-4000-8000-000000000005',
+    '40000000-0000-4000-8000-000000000009',
+    '91000000-0000-4000-8000-000000000003',
+    'Function & Meeting Hall Rental', 'event', 'per_event', 2500000.00, 1, 2500000.00
+  )
+on conflict (id) do nothing;
+
+update public.reservations
+set services_total = case id
+      when '40000000-0000-4000-8000-000000000007' then 500000.00
+      when '40000000-0000-4000-8000-000000000008' then 600000.00
+      when '40000000-0000-4000-8000-000000000009' then 2500000.00
+      else services_total
+    end,
+    total_amount = case id
+      when '40000000-0000-4000-8000-000000000007' then 1400000.00
+      when '40000000-0000-4000-8000-000000000008' then 2100000.00
+      when '40000000-0000-4000-8000-000000000009' then 5500000.00
+      else total_amount
+    end
+where id in (
+  '40000000-0000-4000-8000-000000000007',
+  '40000000-0000-4000-8000-000000000008',
+  '40000000-0000-4000-8000-000000000009'
+);
 
 -- Active allocations (trigger copies stay/pricing from the reservation).
 insert into public.reservation_rooms (
@@ -547,20 +649,21 @@ insert into public.payments (
   ),
   (
     '60000000-0000-4000-8000-000000000007', '40000000-0000-4000-8000-000000000007',
-    900000.00, 'IDR', 'paid', 'bank_transfer', now() - interval '25 days',
+    1400000.00, 'IDR', 'paid', 'bank_transfer', now() - interval '25 days',
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '60000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000008',
-    1500000.00, 'IDR', 'paid', 'ewallet', now() - interval '20 days',
+    2100000.00, 'IDR', 'paid', 'ewallet', now() - interval '20 days',
     '22222222-2222-4222-8222-222222222201'
   ),
   (
     '60000000-0000-4000-8000-000000000009', '40000000-0000-4000-8000-000000000009',
-    3000000.00, 'IDR', 'paid', 'debit_card', now() - interval '15 days',
+    5500000.00, 'IDR', 'paid', 'debit_card', now() - interval '15 days',
     '22222222-2222-4222-8222-222222222201'
   )
-on conflict (id) do nothing;
+on conflict (id) do update
+set amount = excluded.amount;
 
 -- ---------------------------------------------------------------------------
 -- Stay records

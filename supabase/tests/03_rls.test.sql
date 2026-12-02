@@ -134,10 +134,11 @@ select is(
   (select (public.submit_own_payment(
     '40000000-0000-4000-8000-000000000006',
     'bank_transfer'::public.payment_method,
-    'BCA transfer ref 991'
+    'BCA transfer ref 991',
+    '40000000-0000-4000-8000-000000000006/rls-test-receipt.png'
   )).status::text),
   'unpaid',
-  'a user can submit own payment details without marking payment as paid'
+  'a user can submit own payment details with proof without marking payment as paid'
 );
 
 select throws_ok(

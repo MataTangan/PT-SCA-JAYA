@@ -53,22 +53,14 @@ export function createPaymentsRepository(client: SupabaseClient<Database>) {
       reservationId: string;
       method: NonNullable<Payment["method"]>;
       notes?: string | null;
-      proofPath?: string | null;
+      proofPath: string;
     }): Promise<Payment> {
-      const args: {
-        p_reservation_id: string;
-        p_method: NonNullable<Payment["method"]>;
-        p_notes?: string | null;
-        p_proof_path?: string | null;
-      } = {
+      const result = await client.rpc("submit_own_payment", {
         p_reservation_id: input.reservationId,
         p_method: input.method,
         p_notes: input.notes ?? null,
-      };
-      if (input.proofPath !== undefined) {
-        args.p_proof_path = input.proofPath;
-      }
-      const result = await client.rpc("submit_own_payment", args);
+        p_proof_path: input.proofPath,
+      });
       return unwrapRequired(result, "Payment not found") as unknown as Payment;
     },
   };

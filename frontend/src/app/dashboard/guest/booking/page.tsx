@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -11,34 +12,73 @@ import {
   createReservation,
   diffNights,
   formatRupiah,
+  formatServiceCategoryLabel,
+  formatServicePricingUnit,
   formatShortDate,
   getRoomTypeAvailability,
+  listAdditionalServices,
   listRoomTypes,
   todayIso,
   useHotelRefreshSignal,
+  type AdditionalServiceItem,
+  type PaymentMethod,
   type RoomTypeAvailabilityItem,
   type RoomTypeItem,
 } from "@/lib/hotelService";
+
+const PAYMENT_OPTIONS: { value: PaymentMethod; title: string; subtitle: string }[] = [
+  {
+    value: "bank_transfer",
+    title: "Bank Transfer",
+    subtitle: "Transfer to PT SCA JAYA Hotel BCA account and upload your transfer receipt.",
+  },
+  {
+    value: "ewallet",
+    title: "E-Wallet / QRIS",
+    subtitle: "Pay via QRIS or e-wallet and upload your transaction screenshot.",
+  },
+  {
+    value: "credit_card",
+    title: "Credit Card",
+    subtitle: "Submit card payment authorization and attach your payment receipt.",
+  },
+  {
+    value: "cash",
+    title: "Pay at Hotel (Cash)",
+    subtitle: "Attach booking deposit or ID confirmation receipt and settle balance at front desk.",
+  },
+];
 
 function BookingContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
+  const todayStr = todayIso();
+  const rawCheckIn = searchParams.get("checkIn") || "";
+  const rawCheckOut = searchParams.get("checkOut") || "";
+  const safeInitialCheckIn =
+    /^\d{4}-\d{2}-\d{2}$/.test(rawCheckIn) && rawCheckIn >= todayStr ? rawCheckIn : todayStr;
+  const safeInitialCheckOut =
+    /^\d{4}-\d{2}-\d{2}$/.test(rawCheckOut) && rawCheckOut > safeInitialCheckIn
+      ? rawCheckOut
+      : addDaysIso(safeInitialCheckIn, 2);
+
   const initialRoomTypeId = searchParams.get("roomTypeId") || "";
   const initialRoomName = searchParams.get("room") || "";
-  const initialCheckIn = searchParams.get("checkIn") || todayIso();
-  const initialCheckOut = searchParams.get("checkOut") || addDaysIso(todayIso(), 2);
   const initialGuests = Number(searchParams.get("guests") || 1);
 
   const [roomTypes, setRoomTypes] = useState<RoomTypeItem[]>([]);
+  const [additionalServices, setAdditionalServices] = useState<AdditionalServiceItem[]>([]);
+  const [selectedServiceQty, setSelectedServiceQty] = useState<Record<string, number>>({});
+
   const [selectedRoomTypeId, setSelectedRoomTypeId] = useState(initialRoomTypeId);
-  const [checkInDate, setCheckInDate] = useState(initialCheckIn);
-  const [checkOutDate, setCheckOutDate] = useState(initialCheckOut);
-  const [adults, setAdults] = useState(Math.max(1, initialGuests));
+  const [checkInDate, setCheckInDate] = useState(safeInitialCheckIn);
+  const [checkOutDate, setCheckOutDate] = useState(safeInitialCheckOut);
+  const [adults, setAdults] = useState(Math.max(1, Number.isFinite(initialGuests) ? initialGuests : 1));
   const [children, setChildren] = useState(0);
   const [roomCount, setRoomCount] = useState(1);
   const [specialRequests, setSpecialRequests] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"bank_transfer" | "cash">("bank_transfer");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("bank_transfer");
 
   const refreshSignal = useHotelRefreshSignal();
   const [loadingRooms, setLoadingRooms] = useState(true);
@@ -49,23 +89,29 @@ function BookingContent() {
 
   useEffect(() => {
     let cancelled = false;
-    listRoomTypes(true)
-      .then((types) => {
+    Promise.all([listRoomTypes(true), listAdditionalServices(true)])
+      .then(([types, services]) => {
         if (cancelled) return;
         setRoomTypes(types);
+        setAdditionalServices(services);
         if (types.length > 0) {
-          const byId = initialRoomTypeId
-            ? types.find((t) => t.id === initialRoomTypeId)
-            : undefined;
-          const byName = initialRoomName
-            ? types.find((t) => t.name.toLowerCase() === initialRoomName.toLowerCase())
-            : undefined;
-          setSelectedRoomTypeId(byId?.id ?? byName?.id ?? types[0].id);
+          setSelectedRoomTypeId((current) => {
+            if (current && types.some((t) => t.id === current)) return current;
+            const byId = initialRoomTypeId
+              ? types.find((t) => t.id === initialRoomTypeId)
+              : undefined;
+            const byName = initialRoomName
+              ? types.find((t) => t.name.toLowerCase() === initialRoomName.toLowerCase())
+              : undefined;
+            return byId?.id ?? byName?.id ?? types[0].id;
+          });
         }
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : "Failed to load room types.");
+          setErrorMsg(
+            err instanceof Error ? err.message : "Failed to load room categories and services.",
+          );
         }
       })
       .finally(() => {
@@ -74,7 +120,7 @@ function BookingContent() {
     return () => {
       cancelled = true;
     };
-  }, [initialRoomName, initialRoomTypeId]);
+  }, [initialRoomName, initialRoomTypeId, refreshSignal]);
 
   const selectedRoomType = useMemo(
     () => roomTypes.find((rt) => rt.id === selectedRoomTypeId) ?? roomTypes[0] ?? null,
@@ -83,7 +129,31 @@ function BookingContent() {
 
   const nights = diffNights(checkInDate, checkOutDate);
   const ratePerNight = selectedRoomType?.ratePerNight ?? 0;
-  const totalAmount = ratePerNight * nights * roomCount;
+  const roomSubtotal = ratePerNight * nights * roomCount;
+
+  const selectedServiceItems = useMemo(() => {
+    const stayNights = Math.max(1, nights);
+    return additionalServices
+      .filter((svc) => (selectedServiceQty[svc.id] ?? 0) > 0)
+      .map((svc) => {
+        const qty = selectedServiceQty[svc.id] ?? 0;
+        const billedQty = svc.pricingUnit === "per_night" ? qty * stayNights : qty;
+        return {
+          service: svc,
+          requestedQty: qty,
+          billedQty,
+          subtotal: svc.price * billedQty,
+        };
+      });
+  }, [additionalServices, selectedServiceQty, nights]);
+
+  const servicesSubtotal = useMemo(
+    () => selectedServiceItems.reduce((sum, item) => sum + item.subtotal, 0),
+    [selectedServiceItems],
+  );
+
+  const totalAmount = roomSubtotal + servicesSubtotal;
+
   const availableRoomsCount =
     selectedRoomType && availabilityMap ? (availabilityMap[selectedRoomType.id] ?? 0) : null;
   const insufficientRooms =
@@ -137,10 +207,35 @@ function BookingContent() {
     [roomTypes, availabilityMap],
   );
 
+  function toggleService(serviceId: string) {
+    setSelectedServiceQty((prev) => {
+      const current = prev[serviceId] ?? 0;
+      if (current > 0) {
+        const next = { ...prev };
+        delete next[serviceId];
+        return next;
+      }
+      return { ...prev, [serviceId]: 1 };
+    });
+  }
+
+  function adjustServiceQty(serviceId: string, delta: number) {
+    setSelectedServiceQty((prev) => {
+      const current = prev[serviceId] ?? 0;
+      const nextVal = Math.min(20, Math.max(0, current + delta));
+      if (nextVal === 0) {
+        const next = { ...prev };
+        delete next[serviceId];
+        return next;
+      }
+      return { ...prev, [serviceId]: nextVal };
+    });
+  }
+
   async function handleConfirmBooking() {
     setErrorMsg("");
     if (!selectedRoomType) {
-      setErrorMsg("Please choose a room type.");
+      setErrorMsg("Please choose a room category.");
       return;
     }
     if (nights <= 0) {
@@ -172,6 +267,10 @@ function BookingContent() {
         children,
         roomCount,
         specialRequests,
+        selectedServices: selectedServiceItems.map((item) => ({
+          serviceId: item.service.id,
+          quantity: item.requestedQty,
+        })),
       });
 
       router.push(
@@ -203,7 +302,8 @@ function BookingContent() {
               Book Your Stay
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-gray-600 sm:text-sm">
-              Select your room type, stay dates, and preferred payment method.
+              Select your room category, optional paid add-on services, stay dates, and preferred
+              payment method.
             </p>
           </div>
 
@@ -219,23 +319,33 @@ function BookingContent() {
           <div className="grid min-w-0 gap-5 sm:gap-7 lg:grid-cols-[1.4fr_0.8fr]">
             {/* BOOKING DETAILS */}
             <section className="min-w-0 space-y-5 sm:space-y-6">
+              {/* SECTION 1: ROOM CATEGORY + PHOTO */}
               <div className="rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 shadow-sm sm:p-6">
-                <h2 className="font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
-                  Your Stay Details
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-semibold tracking-[0.16em] text-[#785E33]">
+                      STEP 1 · ROOM CATEGORY
+                    </p>
+                    <h2 className="mt-1 font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
+                      Your Stay Details
+                    </h2>
+                  </div>
+                </div>
 
                 <div className="mt-5 space-y-4">
                   <div>
                     <p className="mb-1.5 text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
-                      ROOM TYPE
+                      ROOM CATEGORY
                     </p>
                     <SelectDropdown
                       value={selectedRoomTypeId}
                       onChange={setSelectedRoomTypeId}
                       options={roomTypeOptions}
                       disabled={loadingRooms || roomTypes.length === 0}
-                      placeholder={loadingRooms ? "Loading room types..." : "Choose a room type"}
-                      ariaLabel="Select room type"
+                      placeholder={
+                        loadingRooms ? "Loading room categories..." : "Choose a room category"
+                      }
+                      ariaLabel="Select room category"
                     />
                     {selectedRoomType && nights > 0 && (
                       <p
@@ -252,13 +362,69 @@ function BookingContent() {
                           : availableRoomsCount === null
                             ? ""
                             : availableRoomsCount === 0
-                              ? "Sold out for selected dates. Choose different dates or another room type."
+                              ? "Sold out for selected dates. Choose different dates or another room category."
                               : insufficientRooms
                                 ? `Only ${availableRoomsCount} room(s) available for these dates (you requested ${roomCount}).`
                                 : `${availableRoomsCount} room(s) available for your selected dates.`}
                       </p>
                     )}
                   </div>
+
+                  {/* SELECTED ROOM PHOTO PREVIEW */}
+                  {selectedRoomType && (
+                    <div className="grid overflow-hidden rounded-2xl border border-[#E2D8C8] bg-[#FAF7F1] sm:grid-cols-[200px_1fr]">
+                      <div className="relative h-44 w-full sm:h-full sm:min-h-[168px]">
+                        <Image
+                          src={selectedRoomType.image}
+                          alt={selectedRoomType.name}
+                          fill
+                          sizes="(max-width: 640px) 100vw, 200px"
+                          className="object-cover"
+                        />
+                        <span className="absolute left-3 top-3 rounded-md bg-[#F5F0E8]/95 px-2.5 py-1 text-[9px] font-semibold tracking-[0.16em] text-[#192B35]">
+                          {selectedRoomType.tag}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col justify-between p-4">
+                        <div>
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <h3 className="font-heading text-lg font-semibold text-[#192B35]">
+                              {selectedRoomType.name}
+                            </h3>
+                            <span className="text-xs font-semibold text-[#785E33]">
+                              {formatRupiah(selectedRoomType.ratePerNight)} / night
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-xs leading-5 text-gray-600">
+                            {selectedRoomType.description}
+                          </p>
+                          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-medium text-[#192B35]">
+                            <span>{selectedRoomType.sizeSqm} m²</span>
+                            <span>Max {selectedRoomType.capacity} Guests / room</span>
+                            <span>
+                              {selectedRoomType.bedType.toLowerCase().includes("bed")
+                                ? selectedRoomType.bedType
+                                : `${selectedRoomType.bedType} Bed`}
+                            </span>
+                          </div>
+                        </div>
+
+                        {selectedRoomType.facilities.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {selectedRoomType.facilities.slice(0, 5).map((fac) => (
+                              <span
+                                key={fac}
+                                className="rounded-full border border-[#E2D8C8] bg-white px-2.5 py-0.5 text-[10px] text-[#192B35]"
+                              >
+                                {fac}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
@@ -271,7 +437,7 @@ function BookingContent() {
                       <input
                         id="booking-checkin"
                         type="date"
-                        min={todayIso()}
+                        min={todayStr}
                         value={checkInDate}
                         onChange={(e) => {
                           setCheckInDate(e.target.value);
@@ -376,64 +542,178 @@ function BookingContent() {
                 </div>
               </div>
 
-              {/* PAYMENT METHOD */}
+              {/* SECTION 2: PAID ADDITIONAL SERVICES (SEPARATE FROM ROOM CATEGORY) */}
               <div className="rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 shadow-sm sm:p-6">
-                <h2 className="font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
+                <p className="text-[10px] font-semibold tracking-[0.16em] text-[#785E33]">
+                  STEP 2 · PAID ADDITIONAL SERVICES (OPTIONAL)
+                </p>
+                <h2 className="mt-1 font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
+                  Enhance Your Stay
+                </h2>
+                <p className="mt-1 text-xs leading-5 text-gray-600 sm:text-sm">
+                  Room categories include standard accommodation &amp; complimentary facilities.
+                  Select paid add-ons such as breakfast, spa, hall rental, or airport transfer below.
+                </p>
+
+                {additionalServices.length === 0 ? (
+                  <p className="mt-4 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] px-4 py-3 text-xs text-gray-600">
+                    No paid add-on services are currently available.
+                  </p>
+                ) : (
+                  <div className="mt-5 space-y-3">
+                    {additionalServices.map((svc) => {
+                      const qty = selectedServiceQty[svc.id] ?? 0;
+                      const isSelected = qty > 0;
+                      const effectiveNights = Math.max(1, nights);
+                      const billedCount =
+                        svc.pricingUnit === "per_night" ? qty * effectiveNights : qty;
+
+                      return (
+                        <div
+                          key={svc.id}
+                          className={`rounded-xl border p-3.5 transition sm:p-4 ${
+                            isSelected
+                              ? "border-[#C6A46A] bg-[#FAF4E8]"
+                              : "border-[#E2D8C8] bg-white hover:border-[#C6A46A]/60"
+                          }`}
+                        >
+                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleService(svc.id)}
+                                className="mt-1 h-4 w-4 shrink-0 accent-[#192B35]"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-semibold text-[#192B35] sm:text-sm">
+                                    {svc.name}
+                                  </span>
+                                  <span className="rounded-full bg-[#EFE9DE] px-2.5 py-0.5 text-[10px] font-semibold text-[#785E33]">
+                                    {formatServiceCategoryLabel(svc.category)}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-[11px] leading-relaxed text-gray-600 sm:text-xs">
+                                  {svc.description}
+                                </p>
+                                <p className="mt-1.5 text-xs font-semibold text-[#192B35]">
+                                  {formatRupiah(svc.price)}{" "}
+                                  <span className="font-normal text-gray-600">
+                                    {formatServicePricingUnit(svc.pricingUnit)}
+                                  </span>
+                                  {isSelected && (
+                                    <span className="ml-2 text-[#785E33]">
+                                      · Subtotal: {formatRupiah(svc.price * billedCount)}
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
+                            </label>
+
+                            {isSelected && (
+                              <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                                <button
+                                  type="button"
+                                  aria-label={`Decrease ${svc.name} quantity`}
+                                  onClick={() => adjustServiceQty(svc.id, -1)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E2D8C8] bg-white text-sm font-semibold text-[#192B35] hover:bg-[#F5F0E8]"
+                                >
+                                  −
+                                </button>
+                                <span className="min-w-[28px] text-center text-xs font-semibold text-[#192B35]">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Increase ${svc.name} quantity`}
+                                  onClick={() => adjustServiceQty(svc.id, 1)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E2D8C8] bg-white text-sm font-semibold text-[#192B35] hover:bg-[#F5F0E8]"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* SECTION 3: PAYMENT METHOD */}
+              <div className="rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 shadow-sm sm:p-6">
+                <p className="text-[10px] font-semibold tracking-[0.16em] text-[#785E33]">
+                  STEP 3 · PAYMENT PREFERENCE
+                </p>
+                <h2 className="mt-1 font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
                   Preferred Payment Method
                 </h2>
+                <p className="mt-1 text-xs text-gray-600">
+                  Payment proof upload is required on the next step for verification.
+                </p>
 
-                <div className="mt-5 space-y-3">
-                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#E2D8C8] bg-white p-3.5 transition hover:border-[#C6A46A] sm:gap-4 sm:p-4">
-                    <input
-                      type="radio"
-                      name="payment"
-                      value="bank_transfer"
-                      checked={paymentMethod === "bank_transfer"}
-                      onChange={() => setPaymentMethod("bank_transfer")}
-                      className="mt-1 shrink-0 accent-[#192B35]"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#192B35] sm:text-sm">
-                        Bank Transfer
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-gray-600 sm:text-xs">
-                        Transfer to the hotel bank account and submit your transfer reference.
-                      </p>
-                    </div>
-                  </label>
-
-                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#E2D8C8] bg-white p-3.5 transition hover:border-[#C6A46A] sm:gap-4 sm:p-4">
-                    <input
-                      type="radio"
-                      name="payment"
-                      value="cash"
-                      checked={paymentMethod === "cash"}
-                      onChange={() => setPaymentMethod("cash")}
-                      className="mt-1 shrink-0 accent-[#192B35]"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#192B35] sm:text-sm">
-                        Pay at Hotel
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-gray-600 sm:text-xs">
-                        Settle payment directly at the reception desk upon check-in.
-                      </p>
-                    </div>
-                  </label>
+                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {PAYMENT_OPTIONS.map((option) => (
+                    <label
+                      key={option.value}
+                      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition sm:p-4 ${
+                        paymentMethod === option.value
+                          ? "border-[#C6A46A] bg-[#FAF4E8]"
+                          : "border-[#E2D8C8] bg-white hover:border-[#C6A46A]"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="payment"
+                        value={option.value}
+                        checked={paymentMethod === option.value}
+                        onChange={() => setPaymentMethod(option.value)}
+                        className="mt-1 shrink-0 accent-[#192B35]"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#192B35] sm:text-sm">
+                          {option.title}
+                        </p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-gray-600 sm:text-xs">
+                          {option.subtitle}
+                        </p>
+                      </div>
+                    </label>
+                  ))}
                 </div>
               </div>
             </section>
 
             {/* PRICE SUMMARY */}
             <aside className="min-w-0">
-              <div className="rounded-[18px] bg-[#192B35] p-5 text-white shadow-md sm:p-6">
+              <div className="sticky top-6 rounded-[18px] bg-[#192B35] p-5 text-white shadow-md sm:p-6">
                 <p className="text-[10px] font-medium tracking-[0.2em] text-[#E5CC9F]">
                   PRICE SUMMARY
                 </p>
 
-                <h2 className="mt-3 font-heading text-xl font-semibold sm:text-2xl">
-                  {selectedRoomType?.name ?? "Select Room"}
-                </h2>
+                {selectedRoomType && (
+                  <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/15 bg-white/5 p-2.5">
+                    <div className="relative h-14 w-16 shrink-0 overflow-hidden rounded-lg">
+                      <Image
+                        src={selectedRoomType.image}
+                        alt={selectedRoomType.name}
+                        fill
+                        sizes="64px"
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="truncate font-heading text-lg font-semibold">
+                        {selectedRoomType.name}
+                      </h2>
+                      <p className="text-[11px] text-white/75">
+                        {formatRupiah(ratePerNight)} / night
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-5 space-y-3 border-b border-white/15 pb-5 text-xs sm:text-sm">
                   <div className="flex justify-between gap-3">
@@ -447,27 +727,51 @@ function BookingContent() {
                   </div>
 
                   <div className="flex justify-between gap-3">
-                    <span className="text-white/75">Rate / Night</span>
-                    <span className="font-medium">{formatRupiah(ratePerNight)}</span>
-                  </div>
-
-                  <div className="flex justify-between gap-3">
                     <span className="text-white/75">Duration × Rooms</span>
                     <span className="font-medium">
-                      {nights} nights × {roomCount}
+                      {nights} {nights === 1 ? "night" : "nights"} × {roomCount}{" "}
+                      {roomCount === 1 ? "room" : "rooms"}
                     </span>
                   </div>
 
                   <div className="flex justify-between gap-3">
                     <span className="text-white/75">Guests</span>
                     <span className="font-medium">
-                      {adults} adults{children > 0 ? `, ${children} children` : ""}
+                      {adults} {adults === 1 ? "adult" : "adults"}
+                      {children > 0 ? `, ${children} ${children === 1 ? "child" : "children"}` : ""}
                     </span>
                   </div>
+
+                  <div className="flex justify-between gap-3 border-t border-white/10 pt-3">
+                    <span className="text-white/80">Room Subtotal</span>
+                    <span className="font-semibold">{formatRupiah(roomSubtotal)}</span>
+                  </div>
+
+                  {selectedServiceItems.length > 0 && (
+                    <div className="space-y-2 border-t border-white/10 pt-3">
+                      <p className="text-[10px] font-medium tracking-[0.16em] text-[#E5CC9F]">
+                        ADDITIONAL SERVICES
+                      </p>
+                      {selectedServiceItems.map((item) => (
+                        <div key={item.service.id} className="flex justify-between gap-3 text-xs">
+                          <span className="text-white/75">
+                            {item.service.name} (×{item.billedQty})
+                          </span>
+                          <span className="shrink-0 font-medium">
+                            {formatRupiah(item.subtotal)}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between gap-3 pt-1">
+                        <span className="text-white/80">Services Subtotal</span>
+                        <span className="font-semibold">{formatRupiah(servicesSubtotal)}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-white/80 sm:text-sm">Total Amount</span>
+                  <span className="text-xs text-white/80 sm:text-sm">Grand Total</span>
                   <span className="font-heading text-xl font-semibold text-[#E5CC9F] sm:text-2xl">
                     {formatRupiah(totalAmount)}
                   </span>
@@ -490,7 +794,7 @@ function BookingContent() {
                     ? "CREATING RESERVATION..."
                     : insufficientRooms
                       ? "NOT ENOUGH ROOMS AVAILABLE"
-                      : "CREATE RESERVATION & PROCEED"}
+                      : "CREATE RESERVATION & UPLOAD PROOF"}
                 </button>
               </div>
 

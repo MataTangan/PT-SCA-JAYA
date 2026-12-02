@@ -767,12 +767,39 @@ export default function ReservationPage() {
                   <div>
                     <h3 className="text-sm font-semibold text-[#192B35]">Payment Verification</h3>
                     <p className="mt-1 text-xs text-gray-600">
-                      Total: <strong>{formatRupiah(selectedReservation.totalAmount)}</strong> ·{" "}
-                      Method:{" "}
+                      Room:{" "}
+                      <strong>
+                        {formatRupiah(
+                          selectedReservation.ratePerNight *
+                            selectedReservation.nights *
+                            selectedReservation.roomCount,
+                        )}
+                      </strong>
+                      {selectedReservation.servicesTotal > 0 && (
+                        <>
+                          {" "}
+                          · Add-ons:{" "}
+                          <strong>{formatRupiah(selectedReservation.servicesTotal)}</strong>
+                        </>
+                      )}{" "}
+                      · Grand Total:{" "}
+                      <strong>{formatRupiah(selectedReservation.totalAmount)}</strong> · Method:{" "}
                       <span className="capitalize">
                         {selectedReservation.payment?.method?.replace("_", " ") ?? "Pending"}
                       </span>
                     </p>
+                    {selectedReservation.additionalServices.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {selectedReservation.additionalServices.map((svc) => (
+                          <span
+                            key={svc.id}
+                            className="rounded-full border border-[#E2D8C8] bg-[#FAF7F1] px-2.5 py-0.5 text-[11px] text-[#192B35]"
+                          >
+                            {svc.serviceName} ×{svc.quantity} ({formatRupiah(svc.subtotal)})
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {selectedReservation.payment?.notes && (
                       <p className="mt-1 text-xs text-gray-500">
                         Reference: {selectedReservation.payment.notes}
@@ -794,9 +821,9 @@ export default function ReservationPage() {
                   {selectedReservation.payment && (
                     <button
                       type="button"
-                      disabled={actionBusy}
+                      disabled={actionBusy || selectedReservation.status === "cancelled"}
                       onClick={handleTogglePayment}
-                      className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition ${
+                      className={`min-h-[44px] rounded-xl px-4 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
                         selectedReservation.payment.status === "paid"
                           ? "border border-[#E2D8C8] bg-[#FAF7F1] text-[#192B35] hover:bg-[#F3DAD5] hover:text-[#9F3D31]"
                           : "bg-[#C6A46A] text-[#192B35] hover:bg-[#D5B77F]"

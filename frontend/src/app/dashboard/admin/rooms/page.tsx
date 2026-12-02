@@ -7,26 +7,54 @@ import AdminTopbar from "@/components/admin/Topbar";
 import Pagination from "@/components/ui/Pagination";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
+  deleteAdditionalService,
   deleteRoomType,
   deleteRoomUnit,
   formatRupiah,
+  formatServiceCategoryLabel,
+  formatServicePricingUnit,
+  listAdditionalServices,
   listRoomTypes,
   listRooms,
+  saveAdditionalService,
   saveRoomTypeAndRate,
   saveRoomUnit,
   uploadRoomTypeImage,
   useHotelRefreshSignal,
   validateRoomImageFile,
+  type AdditionalServiceCategory,
+  type AdditionalServiceItem,
   type HousekeepingStatus,
   type OccupancyStatus,
   type RoomTypeItem,
   type RoomUnitItem,
+  type ServicePricingUnit,
 } from "@/lib/hotelService";
 import { canDeleteResources, canOverrideSystemPricing, useAuthSession } from "@/lib/rbac";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 
-type ActiveTab = "unit" | "type";
+type ActiveTab = "unit" | "type" | "service";
 type RoomFilterValue = "all" | "available" | "occupied" | "reserved" | "inactive";
+
+const SERVICE_CATEGORY_OPTIONS: { value: AdditionalServiceCategory; label: string }[] = [
+  { value: "dining", label: "Dining (Breakfast)" },
+  { value: "wellness", label: "Spa & Wellness" },
+  { value: "event", label: "Hall & Events" },
+  { value: "transport", label: "Airport & Transport" },
+  { value: "comfort", label: "Room Comfort (Extra Bed)" },
+];
+
+const SERVICE_PRICING_UNIT_OPTIONS: { value: ServicePricingUnit; label: string }[] = [
+  { value: "per_stay", label: "Per Stay" },
+  { value: "per_night", label: "Per Night" },
+  { value: "per_guest", label: "Per Guest" },
+  { value: "per_event", label: "Per Event / Rental" },
+];
+
+const SERVICE_STATUS_OPTIONS = [
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+];
 
 const FILTER_STATUS_OPTIONS = [
   { value: "all", label: "All Statuses" },
@@ -89,6 +117,7 @@ export default function AdminRoomsPage() {
 
   const [rooms, setRooms] = useState<RoomUnitItem[]>([]);
   const [roomTypes, setRoomTypes] = useState<RoomTypeItem[]>([]);
+  const [additionalServices, setAdditionalServices] = useState<AdditionalServiceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -97,6 +126,7 @@ export default function AdminRoomsPage() {
   const [filterStatus, setFilterStatus] = useState<RoomFilterValue>("all");
   const [unitPage, setUnitPage] = useState(1);
   const [typePage, setTypePage] = useState(1);
+  const [servicePage, setServicePage] = useState(1);
 
   const [feedback, setFeedback] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -104,6 +134,7 @@ export default function AdminRoomsPage() {
 
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
   const [confirmDeleteTypeId, setConfirmDeleteTypeId] = useState<string | null>(null);
+  const [confirmDeleteServiceId, setConfirmDeleteServiceId] = useState<string | null>(null);
 
   const [showRoomModal, setShowRoomModal] = useState(false);
   const [editingRoom, setEditingRoom] = useState<RoomUnitItem | null>(null);
@@ -130,6 +161,17 @@ export default function AdminRoomsPage() {
   const [typeImageFile, setTypeImageFile] = useState<File | null>(null);
   const [typeImagePreviewUrl, setTypeImagePreviewUrl] = useState<string | null>(null);
 
+  const [showServiceModal, setShowServiceModal] = useState(false);
+  const [editingService, setEditingService] = useState<AdditionalServiceItem | null>(null);
+  const [serviceForm, setServiceForm] = useState({
+    name: "",
+    category: "dining" as AdditionalServiceCategory,
+    description: "",
+    price: "",
+    pricingUnit: "per_stay" as ServicePricingUnit,
+    status: "active" as "active" | "inactive",
+  });
+
   useEffect(() => {
     if (!typeImagePreviewUrl) return;
     return () => {
@@ -140,11 +182,12 @@ export default function AdminRoomsPage() {
   useEffect(() => {
     let cancelled = false;
 
-    Promise.all([listRooms(), listRoomTypes(false)])
-      .then(([roomRows, typeRows]) => {
+    Promise.all([listRooms(), listRoomTypes(false), listAdditionalServices(false)])
+      .then(([roomRows, typeRows, serviceRows]) => {
         if (cancelled) return;
         setRooms(roomRows);
         setRoomTypes(typeRows);
+        setAdditionalServices(serviceRows);
         setErrorMsg("");
       })
       .catch((err) => {
@@ -162,23 +205,29 @@ export default function AdminRoomsPage() {
   }, [refreshSignal]);
 
   useEffect(() => {
-    if (!showRoomModal && !showTypeModal) return;
+    if (!showRoomModal && !showTypeModal && !showServiceModal) return;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setShowRoomModal(false);
         setShowTypeModal(false);
+        setShowServiceModal(false);
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showRoomModal, showTypeModal]);
+  }, [showRoomModal, showTypeModal, showServiceModal]);
 
   async function refreshInventory() {
-    const [roomRows, typeRows] = await Promise.all([listRooms(), listRoomTypes(false)]);
+    const [roomRows, typeRows, serviceRows] = await Promise.all([
+      listRooms(),
+      listRoomTypes(false),
+      listAdditionalServices(false),
+    ]);
     setRooms(roomRows);
     setRoomTypes(typeRows);
+    setAdditionalServices(serviceRows);
   }
 
   const filteredRooms = useMemo(() => {
@@ -212,6 +261,17 @@ export default function AdminRoomsPage() {
     );
   }, [roomTypes, search]);
 
+  const filteredServices = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    return additionalServices.filter(
+      (svc) =>
+        !keyword ||
+        svc.name.toLowerCase().includes(keyword) ||
+        svc.category.toLowerCase().includes(keyword) ||
+        svc.description.toLowerCase().includes(keyword),
+    );
+  }, [additionalServices, search]);
+
   const pageSize = 5;
   const totalUnitPages = Math.max(1, Math.ceil(filteredRooms.length / pageSize));
   const safeUnitPage = Math.min(unitPage, totalUnitPages);
@@ -225,6 +285,13 @@ export default function AdminRoomsPage() {
   const paginatedTypes = filteredTypes.slice(
     (safeTypePage - 1) * pageSize,
     safeTypePage * pageSize,
+  );
+
+  const totalServicePages = Math.max(1, Math.ceil(filteredServices.length / pageSize));
+  const safeServicePage = Math.min(servicePage, totalServicePages);
+  const paginatedServices = filteredServices.slice(
+    (safeServicePage - 1) * pageSize,
+    safeServicePage * pageSize,
   );
 
   const totalRooms = rooms.length;
@@ -439,6 +506,91 @@ export default function AdminRoomsPage() {
     }
   }
 
+  function openAddService() {
+    setEditingService(null);
+    setModalError("");
+    setServiceForm({
+      name: "",
+      category: "dining",
+      description: "",
+      price: "",
+      pricingUnit: "per_stay",
+      status: "active",
+    });
+    setShowServiceModal(true);
+  }
+
+  function openEditService(svc: AdditionalServiceItem) {
+    setEditingService(svc);
+    setModalError("");
+    setServiceForm({
+      name: svc.name,
+      category: svc.category,
+      description: svc.description,
+      price: String(svc.price),
+      pricingUnit: svc.pricingUnit,
+      status: svc.isActive ? "active" : "inactive",
+    });
+    setShowServiceModal(true);
+  }
+
+  async function handleDeleteService(svc: AdditionalServiceItem) {
+    if (!canDelete) return;
+    setErrorMsg("");
+    setFeedback("");
+    try {
+      await deleteAdditionalService(svc.id);
+      await refreshInventory();
+      setConfirmDeleteServiceId(null);
+      setFeedback(`Additional service "${svc.name}" deleted.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to delete additional service.");
+    }
+  }
+
+  async function handleServiceSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setModalError("");
+    setFeedback("");
+
+    const name = serviceForm.name.trim();
+    const description = serviceForm.description.trim();
+    const price = Number(serviceForm.price);
+
+    if (!name || !description) {
+      setModalError("Service name and description are required.");
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      setModalError("Service price must be greater than 0.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await saveAdditionalService({
+        id: editingService?.id,
+        name,
+        category: serviceForm.category,
+        description,
+        price,
+        pricingUnit: serviceForm.pricingUnit,
+        isActive: serviceForm.status === "active",
+      });
+      await refreshInventory();
+      setShowServiceModal(false);
+      setFeedback(
+        editingService
+          ? `Additional service "${name}" updated.`
+          : `Additional service "${name}" added.`,
+      );
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Unable to save additional service.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8] text-[#343A3D]">
       <AdminSidebar />
@@ -505,7 +657,7 @@ export default function AdminRoomsPage() {
             ))}
           </section>
 
-          {/* Main Panel with Two Tabs */}
+          {/* Main Panel with Separated Inventory & Services Tabs */}
           <section className="min-w-0 rounded-[20px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 sm:p-5 md:p-6">
             {/* Tabs */}
             <div className="mb-6 flex flex-wrap gap-2">
@@ -517,6 +669,7 @@ export default function AdminRoomsPage() {
                   setTypePage(1);
                   setConfirmDeleteRoomId(null);
                   setConfirmDeleteTypeId(null);
+                  setConfirmDeleteServiceId(null);
                 }}
                 className={`min-h-[44px] rounded-xl border px-5 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] ${
                   activeTab === "type"
@@ -524,7 +677,7 @@ export default function AdminRoomsPage() {
                     : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:bg-[#F5F0E8]"
                 }`}
               >
-                Room Types &amp; Rates
+                Room Categories &amp; Rates
               </button>
 
               <button
@@ -535,6 +688,7 @@ export default function AdminRoomsPage() {
                   setUnitPage(1);
                   setConfirmDeleteRoomId(null);
                   setConfirmDeleteTypeId(null);
+                  setConfirmDeleteServiceId(null);
                 }}
                 className={`min-h-[44px] rounded-xl border px-5 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] ${
                   activeTab === "unit"
@@ -544,6 +698,25 @@ export default function AdminRoomsPage() {
               >
                 Room Units
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("service");
+                  setSearch("");
+                  setServicePage(1);
+                  setConfirmDeleteRoomId(null);
+                  setConfirmDeleteTypeId(null);
+                  setConfirmDeleteServiceId(null);
+                }}
+                className={`min-h-[44px] rounded-xl border px-5 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C6A46A] ${
+                  activeTab === "service"
+                    ? "border-[#192B35] bg-[#192B35] text-white"
+                    : "border-[#E2D8C8] bg-[#FFFDFA] text-[#192B35] hover:bg-[#F5F0E8]"
+                }`}
+              >
+                Paid Add-On Services
+              </button>
             </div>
 
             {/* Search, Filter, and Add Button */}
@@ -551,13 +724,18 @@ export default function AdminRoomsPage() {
               <input
                 type="text"
                 placeholder={
-                  activeTab === "unit" ? "Search room number or type..." : "Search room type..."
+                  activeTab === "unit"
+                    ? "Search room number or category..."
+                    : activeTab === "service"
+                      ? "Search paid service or category..."
+                      : "Search room category..."
                 }
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setUnitPage(1);
                   setTypePage(1);
+                  setServicePage(1);
                 }}
                 className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2 text-sm text-[#192B35] outline-none focus:border-[#C6A46A] sm:w-[260px]"
               />
@@ -577,11 +755,21 @@ export default function AdminRoomsPage() {
 
               <button
                 type="button"
-                onClick={activeTab === "unit" ? openAddRoom : openAddType}
+                onClick={
+                  activeTab === "unit"
+                    ? openAddRoom
+                    : activeTab === "service"
+                      ? openAddService
+                      : openAddType
+                }
                 disabled={activeTab === "unit" && roomTypes.length === 0}
                 className="min-h-[44px] w-full rounded-xl bg-[#C6A46A] px-5 py-2.5 text-sm font-semibold text-[#192B35] transition hover:bg-[#B8955D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#192B35] disabled:cursor-not-allowed disabled:opacity-50 sm:ml-auto sm:w-auto"
               >
-                {activeTab === "unit" ? "+ Add Room Unit" : "+ Add Room Type"}
+                {activeTab === "unit"
+                  ? "+ Add Room Unit"
+                  : activeTab === "service"
+                    ? "+ Add Paid Service"
+                    : "+ Add Room Category"}
               </button>
             </div>
 
@@ -821,6 +1009,138 @@ export default function AdminRoomsPage() {
                   pageSize={pageSize}
                   onPageChange={setTypePage}
                   itemLabel="room types"
+                  className="mt-4"
+                />
+              </>
+            )}
+
+            {/* PAID ADD-ON SERVICES TAB */}
+            {activeTab === "service" && (
+              <>
+                <div className="mb-4 rounded-xl border border-[#E6DFD2] bg-[#FAF7F1] px-4 py-3 text-xs leading-5 text-[#575148]">
+                  Paid add-on services (Breakfast, Spa &amp; Wellness, Hall Rental, Airport Transfer,
+                  Extra Bed) are managed separately from room categories and room inventory.
+                </div>
+
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full min-w-[760px] table-fixed text-left text-xs md:min-w-0">
+                    <thead className="border-b border-[#E2D8C8] text-[11px] uppercase text-[#615A50]">
+                      <tr>
+                        <th className="w-[6%] px-2 py-3 font-medium">No.</th>
+                        <th className="w-[20%] px-2 py-3 font-medium">Service</th>
+                        <th className="w-[16%] px-2 py-3 font-medium">Category</th>
+                        <th className="w-[24%] px-2 py-3 font-medium">Description</th>
+                        <th className="w-[14%] px-2 py-3 font-medium">Rate</th>
+                        <th className="w-[10%] px-2 py-3 font-medium">Status</th>
+                        <th className="w-[10%] px-2 py-3 text-center font-medium">Actions</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {loading ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                            Loading paid services...
+                          </td>
+                        </tr>
+                      ) : paginatedServices.length > 0 ? (
+                        paginatedServices.map((svc, index) => {
+                          const confirming = confirmDeleteServiceId === svc.id;
+                          return (
+                            <tr
+                              key={svc.id}
+                              className="border-b border-[#EEEAE3] hover:bg-[#FAF9F6]"
+                            >
+                              <td className="px-2 py-3 text-[#615A50]">
+                                {(safeServicePage - 1) * pageSize + index + 1}
+                              </td>
+                              <td className="break-words px-2 py-3 font-semibold text-[#192B35]">
+                                {svc.name}
+                              </td>
+                              <td className="px-2 py-3">
+                                <span className="inline-block rounded-full bg-[#F4EBD9] px-2.5 py-1 text-[11px] font-medium text-[#785E33]">
+                                  {formatServiceCategoryLabel(svc.category)}
+                                </span>
+                              </td>
+                              <td className="break-words px-2 py-3 leading-5 text-[#615A50]">
+                                {svc.description}
+                              </td>
+                              <td className="break-words px-2 py-3 font-medium text-[#192B35]">
+                                {formatRupiah(svc.price)}
+                                <p className="mt-0.5 text-[11px] font-normal text-[#6E655A]">
+                                  {formatServicePricingUnit(svc.pricingUnit)}
+                                </p>
+                              </td>
+                              <td className="px-2 py-3">
+                                <span
+                                  className={`inline-block rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                                    svc.isActive
+                                      ? "bg-[#E7EEE5] text-[#35553A]"
+                                      : "bg-[#F3E2DF] text-[#8F4339]"
+                                  }`}
+                                >
+                                  {svc.isActive ? "Active" : "Inactive"}
+                                </span>
+                              </td>
+                              <td className="px-2 py-3 text-center">
+                                {confirming ? (
+                                  <div className="flex flex-col items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteService(svc)}
+                                      className="font-semibold text-[#8F4339] hover:underline"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteServiceId(null)}
+                                      className="text-[11px] text-[#615A50] hover:underline"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-center gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditService(svc)}
+                                      className="font-medium text-[#785E33] hover:underline"
+                                    >
+                                      Edit
+                                    </button>
+                                    {canDelete && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteServiceId(svc.id)}
+                                        className="font-medium text-[#8F4339] hover:underline"
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-12 text-center text-[#6E655A]">
+                            No paid additional services found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <Pagination
+                  currentPage={safeServicePage}
+                  totalItems={filteredServices.length}
+                  pageSize={pageSize}
+                  onPageChange={setServicePage}
+                  itemLabel="paid services"
                   className="mt-4"
                 />
               </>
@@ -1170,6 +1490,170 @@ export default function AdminRoomsPage() {
                   className="min-h-[44px] rounded-xl bg-[#192B35] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#304650] disabled:opacity-60"
                 >
                   {submitting ? "Saving..." : editingType ? "Save Changes" : "Add Room Type"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT PAID SERVICE MODAL */}
+      {showServiceModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="service-modal-title"
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4"
+        >
+          <div className="my-auto max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[20px] bg-[#FFFDFA] p-5 shadow-xl sm:p-7 md:max-h-none">
+            <div className="mb-6 flex items-center justify-between">
+              <div>
+                <h2
+                  id="service-modal-title"
+                  className="font-heading text-2xl font-semibold text-[#192B35]"
+                >
+                  {editingService ? "Edit Paid Add-On Service" : "Add Paid Add-On Service"}
+                </h2>
+                <p className="mt-1 text-sm text-[#615A50]">
+                  Configure optional paid services separate from room categories.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowServiceModal(false)}
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-2xl text-[#615A50] hover:bg-[#F5F0E8] hover:text-[#192B35]"
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-[#DFB9B3] bg-[#FBEDED] px-3.5 py-2.5 text-xs font-medium text-[#8F4339]"
+              >
+                {modalError}
+              </div>
+            )}
+
+            <form onSubmit={handleServiceSubmit} className="space-y-4">
+              <div>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                  Service Name
+                </label>
+                <input
+                  required
+                  value={serviceForm.name}
+                  onChange={(e) => setServiceForm({ ...serviceForm, name: e.target.value })}
+                  placeholder="Example: Artisan Breakfast Buffet"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">Category</label>
+                  <SelectDropdown
+                    ariaLabel="Select service category"
+                    value={serviceForm.category}
+                    onChange={(val) =>
+                      setServiceForm({
+                        ...serviceForm,
+                        category: val as AdditionalServiceCategory,
+                      })
+                    }
+                    options={SERVICE_CATEGORY_OPTIONS}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                    Pricing Unit
+                  </label>
+                  <SelectDropdown
+                    ariaLabel="Select pricing unit"
+                    value={serviceForm.pricingUnit}
+                    onChange={(val) =>
+                      setServiceForm({
+                        ...serviceForm,
+                        pricingUnit: val as ServicePricingUnit,
+                      })
+                    }
+                    options={SERVICE_PRICING_UNIT_OPTIONS}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">Description</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={serviceForm.description}
+                  onChange={(e) =>
+                    setServiceForm({ ...serviceForm, description: e.target.value })
+                  }
+                  placeholder="Describe what is included in this paid service..."
+                  className="w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-3 text-sm outline-none focus:border-[#C6A46A]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                    Price (IDR)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={1000}
+                    step={5000}
+                    value={serviceForm.price}
+                    onChange={(e) => setServiceForm({ ...serviceForm, price: e.target.value })}
+                    placeholder="250000"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-[#192B35]">Status</label>
+                  <SelectDropdown
+                    ariaLabel="Select service status"
+                    value={serviceForm.status}
+                    onChange={(val) =>
+                      setServiceForm({
+                        ...serviceForm,
+                        status: val as "active" | "inactive",
+                      })
+                    }
+                    options={SERVICE_STATUS_OPTIONS}
+                    buttonClassName="bg-white border-[#DED8CE]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col-reverse justify-end gap-3 pt-4 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => setShowServiceModal(false)}
+                  className="min-h-[44px] rounded-xl border border-[#DED8CE] px-5 py-2.5 text-sm text-[#575148] hover:bg-[#F5F0E8]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="min-h-[44px] rounded-xl bg-[#192B35] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#304650] disabled:opacity-60"
+                >
+                  {submitting
+                    ? "Saving..."
+                    : editingService
+                      ? "Save Changes"
+                      : "Add Paid Service"}
                 </button>
               </div>
             </form>

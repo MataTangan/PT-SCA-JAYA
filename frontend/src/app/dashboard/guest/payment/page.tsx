@@ -101,10 +101,19 @@ function PaymentContent() {
     };
   }, [proofPreviewUrl]);
 
+  const existingProofPath = reservation?.payment?.proofPath ?? null;
+  const hasRequiredProof = Boolean(proofFile || existingProofPath);
+
   async function handleSubmitPayment() {
     if (!reservation) return;
     setErrorMsg("");
     setStatusMessage("");
+
+    if (!proofFile && !existingProofPath) {
+      setErrorMsg("Payment proof upload (PNG, JPG, or PDF) is required before submitting.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -124,7 +133,7 @@ function PaymentContent() {
       });
 
       setStatusMessage(
-        "Payment details submitted. Our front desk team will verify and confirm your reservation shortly.",
+        "Payment details and proof submitted. Our front desk team will verify and confirm your reservation shortly.",
       );
       window.setTimeout(() => {
         router.push(`/dashboard/guest/reservations/${encodeURIComponent(reservation.id)}`);
@@ -135,6 +144,11 @@ function PaymentContent() {
       setSubmitting(false);
     }
   }
+
+  const roomSubtotal = reservation
+    ? reservation.ratePerNight * reservation.nights * reservation.roomCount
+    : 0;
+  const servicesSubtotal = reservation?.servicesTotal ?? 0;
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F0E8] text-[#343A3D]">
@@ -155,7 +169,8 @@ function PaymentContent() {
               Payment Submission
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-gray-600 sm:text-sm">
-              Complete your payment details so front desk staff can verify your stay.
+              Select your payment method and upload your required payment proof so front desk staff
+              can verify your stay.
             </p>
           </div>
 
@@ -203,7 +218,13 @@ function PaymentContent() {
                     </p>
                     <SelectDropdown
                       value={selectedReservationId}
-                      onChange={setSelectedReservationId}
+                      onChange={(nextId) => {
+                        setSelectedReservationId(nextId);
+                        setProofFile(null);
+                        setProofPreviewUrl(null);
+                        setErrorMsg("");
+                        setStatusMessage("");
+                      }}
                       options={unpaidList.map((item) => ({
                         value: item.id,
                         label: `${item.reservationCode} - ${item.roomTypeName} (${formatRupiah(item.totalAmount)})`,
@@ -215,7 +236,7 @@ function PaymentContent() {
 
                 <div className="rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] p-4 shadow-sm sm:p-6">
                   <h2 className="font-heading text-xl font-semibold text-[#192B35] sm:text-2xl">
-                    Payment Method
+                    Payment Method &amp; Proof
                   </h2>
 
                   <div className="mt-4">
@@ -239,13 +260,24 @@ function PaymentContent() {
                         Account Name: <strong>PT SCA JAYA Hotel</strong>
                       </p>
                     </div>
+                  ) : method === "ewallet" ? (
+                    <div className="mt-5 rounded-xl border border-[#E2D8C8] bg-[#F5F0E8] p-4 sm:p-5">
+                      <p className="text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
+                        E-WALLET / QRIS MERCHANT
+                      </p>
+                      <p className="mt-2 text-xs leading-6 text-[#192B35] sm:text-sm">
+                        Merchant: <strong>SCA JAYA HOTEL (QRIS ID 936008820119024)</strong>. Upload
+                        your e-wallet confirmation screenshot below.
+                      </p>
+                    </div>
                   ) : method === "cash" ? (
                     <div className="mt-5 rounded-xl border border-[#E2D8C8] bg-[#F5F0E8] p-4 sm:p-5">
                       <p className="text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
                         PAY AT HOTEL
                       </p>
                       <p className="mt-2 text-xs leading-6 text-[#192B35] sm:text-sm">
-                        Please settle the balance directly at our 24-hour front desk upon arrival.
+                        Settle the full balance at our 24-hour front desk upon arrival. Please upload
+                        your booking deposit slip or valid ID proof below.
                       </p>
                     </div>
                   ) : null}
@@ -268,84 +300,94 @@ function PaymentContent() {
                       />
                     </div>
 
-                    {method === "bank_transfer" && (
-                      <div>
-                        <p className="mb-1.5 text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
-                          RECEIPT ATTACHMENT (OPTIONAL)
-                        </p>
-                        <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#E2D8C8] bg-[#F5F0E8] px-4 py-6 text-center transition hover:border-[#C6A46A]">
-                          <span className="text-2xl text-[#785E33]">↑</span>
-                          <span className="mt-2 text-xs font-semibold text-[#192B35]">
-                            {proofFile
-                              ? proofFile.name
-                              : "Choose receipt file (PNG, JPG, PDF · max 2 MB)"}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,application/pdf"
-                            className="hidden"
-                            onChange={(event) => {
-                              const file = event.target.files?.[0] || null;
-                              setStatusMessage("");
-                              setErrorMsg("");
-                              if (!file) {
-                                setProofFile(null);
+                    <div>
+                      <p className="mb-1.5 text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
+                        PAYMENT PROOF UPLOAD <span className="text-[#9F3D31]">* (REQUIRED)</span>
+                      </p>
+                      <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#E2D8C8] bg-[#F5F0E8] px-4 py-6 text-center transition hover:border-[#C6A46A]">
+                        <span className="text-2xl text-[#785E33]">↑</span>
+                        <span className="mt-2 text-xs font-semibold text-[#192B35]">
+                          {proofFile
+                            ? proofFile.name
+                            : existingProofPath
+                              ? "Upload a new receipt file to replace current proof (optional)"
+                              : "Choose required receipt file (PNG, JPG, PDF · max 2 MB)"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,application/pdf"
+                          required={!existingProofPath}
+                          className="hidden"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0] || null;
+                            setStatusMessage("");
+                            setErrorMsg("");
+                            if (!file) {
+                              setProofFile(null);
+                              setProofPreviewUrl(null);
+                              return;
+                            }
+                            try {
+                              validatePaymentProofFile(file);
+                              setProofFile(file);
+                              if (file.type === "image/png" || file.type === "image/jpeg") {
+                                setProofPreviewUrl(URL.createObjectURL(file));
+                              } else {
                                 setProofPreviewUrl(null);
-                                return;
                               }
-                              try {
-                                validatePaymentProofFile(file);
-                                setProofFile(file);
-                                if (file.type === "image/png" || file.type === "image/jpeg") {
-                                  setProofPreviewUrl(URL.createObjectURL(file));
-                                } else {
-                                  setProofPreviewUrl(null);
-                                }
-                              } catch (err) {
-                                setProofFile(null);
-                                setProofPreviewUrl(null);
-                                event.target.value = "";
-                                setErrorMsg(
-                                  err instanceof Error
-                                    ? err.message
-                                    : "Invalid receipt file selected.",
-                                );
-                              }
-                            }}
+                            } catch (err) {
+                              setProofFile(null);
+                              setProofPreviewUrl(null);
+                              event.target.value = "";
+                              setErrorMsg(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Invalid receipt file selected.",
+                              );
+                            }
+                          }}
+                        />
+                      </label>
+
+                      {!proofFile && existingProofPath && (
+                        <div className="mt-3 rounded-xl border border-[#C9DEC6] bg-[#EEF5EC] px-3.5 py-2.5 text-xs text-[#35553A]">
+                          Existing proof on file:{" "}
+                          <strong className="break-all">
+                            {existingProofPath.split("/").pop()}
+                          </strong>
+                        </div>
+                      )}
+
+                      {proofFile && !proofPreviewUrl && (
+                        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3 text-xs">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-[#192B35]">{proofFile.name}</p>
+                            <p className="text-[#35553A]">
+                              PDF receipt ready to upload ({Math.ceil(proofFile.size / 1024)} KB)
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {proofPreviewUrl && (
+                        <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3">
+                          <Image
+                            src={proofPreviewUrl}
+                            alt="Uploaded receipt preview"
+                            width={56}
+                            height={56}
+                            unoptimized
+                            className="h-14 w-14 rounded-lg border border-[#E2D8C8] object-cover"
                           />
-                        </label>
-                        {proofFile && !proofPreviewUrl && (
-                          <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3 text-xs">
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-[#192B35]">
-                                {proofFile.name}
-                              </p>
-                              <p className="text-[#35553A]">
-                                PDF receipt ready to upload ({Math.ceil(proofFile.size / 1024)} KB)
-                              </p>
-                            </div>
+                          <div className="min-w-0 text-xs">
+                            <p className="truncate font-semibold text-[#192B35]">
+                              {proofFile?.name}
+                            </p>
+                            <p className="text-[#35553A]">Receipt preview ready for front desk</p>
                           </div>
-                        )}
-                        {proofPreviewUrl && (
-                          <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3">
-                            <Image
-                              src={proofPreviewUrl}
-                              alt="Uploaded receipt preview"
-                              width={56}
-                              height={56}
-                              unoptimized
-                              className="h-14 w-14 rounded-lg border border-[#E2D8C8] object-cover"
-                            />
-                            <div className="min-w-0 text-xs">
-                              <p className="truncate font-semibold text-[#192B35]">
-                                {proofFile?.name}
-                              </p>
-                              <p className="text-[#35553A]">Receipt preview ready for front desk</p>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </section>
@@ -362,7 +404,7 @@ function PaymentContent() {
 
                   <div className="mt-5 space-y-3 border-b border-white/15 pb-5 text-xs sm:text-sm">
                     <div className="flex justify-between gap-3">
-                      <span className="text-white/75">Room Type</span>
+                      <span className="text-white/75">Room Category</span>
                       <span className="font-medium">{reservation.roomTypeName}</span>
                     </div>
                     <div className="flex justify-between gap-3">
@@ -374,10 +416,38 @@ function PaymentContent() {
                       <span>{formatShortDate(reservation.checkOutDate)}</span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span className="text-white/75">Duration</span>
-                      <span>{reservation.nights} nights</span>
+                      <span className="text-white/75">Duration × Rooms</span>
+                      <span>
+                        {reservation.nights} {reservation.nights === 1 ? "night" : "nights"} ×{" "}
+                        {reservation.roomCount}
+                      </span>
                     </div>
-                    <div className="flex justify-between gap-3">
+                    <div className="flex justify-between gap-3 border-t border-white/10 pt-3">
+                      <span className="text-white/80">Room Subtotal</span>
+                      <span className="font-medium">{formatRupiah(roomSubtotal)}</span>
+                    </div>
+
+                    {reservation.additionalServices.length > 0 && (
+                      <div className="space-y-1.5 border-t border-white/10 pt-3">
+                        <p className="text-[10px] font-medium tracking-[0.14em] text-[#E5CC9F]">
+                          ADDITIONAL SERVICES
+                        </p>
+                        {reservation.additionalServices.map((svc) => (
+                          <div key={svc.id} className="flex justify-between gap-3 text-xs">
+                            <span className="text-white/75">
+                              {svc.serviceName} (×{svc.quantity})
+                            </span>
+                            <span className="shrink-0">{formatRupiah(svc.subtotal)}</span>
+                          </div>
+                        ))}
+                        <div className="flex justify-between gap-3 pt-1">
+                          <span className="text-white/80">Services Subtotal</span>
+                          <span className="font-medium">{formatRupiah(servicesSubtotal)}</span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between gap-3 border-t border-white/10 pt-3">
                       <span className="text-white/75">Current Payment Status</span>
                       <span className="font-semibold capitalize text-[#E5CC9F]">
                         {reservation.payment?.status ?? "unpaid"}
@@ -394,7 +464,11 @@ function PaymentContent() {
 
                   <button
                     type="button"
-                    disabled={submitting || reservation.payment?.status === "paid"}
+                    disabled={
+                      submitting ||
+                      reservation.payment?.status === "paid" ||
+                      !hasRequiredProof
+                    }
                     onClick={handleSubmitPayment}
                     className="mt-6 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#C6A46A] px-4 py-3.5 text-center text-xs font-semibold tracking-[0.14em] text-[#192B35] transition hover:bg-[#D5B77F] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-8"
                   >
@@ -402,7 +476,9 @@ function PaymentContent() {
                       ? "ALREADY VERIFIED AS PAID"
                       : submitting
                         ? "SUBMITTING..."
-                        : "SUBMIT PAYMENT DETAILS"}
+                        : !hasRequiredProof
+                          ? "UPLOAD RECEIPT TO SUBMIT"
+                          : "SUBMIT PAYMENT & PROOF"}
                   </button>
 
                   {statusMessage && (

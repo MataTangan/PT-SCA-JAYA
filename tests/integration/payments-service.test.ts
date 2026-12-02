@@ -45,11 +45,12 @@ describe("payments service", () => {
     );
   });
 
-  it("allows authenticated customers to submit their own payment method via RPC", async () => {
+  it("allows authenticated customers to submit their own payment method with proofPath via RPC", async () => {
+    const proofPath = `${reservationId}/1700000000-bca-receipt.png`;
     const mock = createMockSupabase({
       rpc: {
         submit_own_payment: {
-          data: { ...payment, method: "bank_transfer", notes: "BCA ref 123" },
+          data: { ...payment, method: "bank_transfer", notes: "BCA ref 123", proof_path: proofPath },
           error: null,
         },
       },
@@ -60,42 +61,30 @@ describe("payments service", () => {
       reservationId,
       method: "bank_transfer",
       notes: "BCA ref 123",
-    });
-
-    expect(updated.method).toBe("bank_transfer");
-    expect(mock.rpcCalls("submit_own_payment")[0]?.args).toEqual({
-      p_reservation_id: reservationId,
-      p_method: "bank_transfer",
-      p_notes: "BCA ref 123",
-    });
-  });
-
-  it("forwards proofPath to submit_own_payment RPC and rejects Base64 data URLs", async () => {
-    const proofPath = `${reservationId}/1700000000-receipt.png`;
-    const mock = createMockSupabase({
-      rpc: {
-        submit_own_payment: {
-          data: { ...payment, method: "bank_transfer", proof_path: proofPath },
-          error: null,
-        },
-      },
-    });
-    const service = createPaymentsService(mock.client);
-
-    const updated = await service.submitOwnPayment({
-      reservationId,
-      method: "bank_transfer",
-      notes: "Uploaded receipt",
       proofPath,
     });
 
+    expect(updated.method).toBe("bank_transfer");
     expect(updated.proof_path).toBe(proofPath);
     expect(mock.rpcCalls("submit_own_payment")[0]?.args).toEqual({
       p_reservation_id: reservationId,
       p_method: "bank_transfer",
-      p_notes: "Uploaded receipt",
+      p_notes: "BCA ref 123",
       p_proof_path: proofPath,
     });
+  });
+
+  it("rejects missing, empty, or Base64 proofPath on submitOwnPayment", async () => {
+    const mock = createMockSupabase({});
+    const service = createPaymentsService(mock.client);
+
+    await expect(
+      service.submitOwnPayment({
+        reservationId,
+        method: "bank_transfer",
+        proofPath: "",
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
 
     await expect(
       service.submitOwnPayment({
@@ -104,6 +93,8 @@ describe("payments service", () => {
         proofPath: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
       }),
     ).rejects.toBeInstanceOf(ValidationError);
+
+    expect(mock.rpcCalls("submit_own_payment")).toHaveLength(0);
   });
 
   it("rejects a missing reservation", async () => {

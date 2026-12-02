@@ -77,6 +77,44 @@ export interface RoomAllocationItem {
   housekeepingStatus: HousekeepingStatus;
 }
 
+export type AdditionalServiceCategory =
+  | "dining"
+  | "wellness"
+  | "event"
+  | "transport"
+  | "comfort";
+export type ServicePricingUnit = "per_stay" | "per_night" | "per_guest" | "per_event";
+
+export interface AdditionalServiceItem {
+  id: string;
+  code: string;
+  name: string;
+  category: AdditionalServiceCategory;
+  description: string;
+  price: number;
+  pricingUnit: ServicePricingUnit;
+  currency: string;
+  image?: string;
+  isActive: boolean;
+}
+
+export interface ReservationServiceItem {
+  id: string;
+  reservationId: string;
+  serviceId: string;
+  serviceName: string;
+  serviceCategory: AdditionalServiceCategory;
+  pricingUnit: ServicePricingUnit;
+  unitPrice: number;
+  quantity: number;
+  subtotal: number;
+}
+
+export interface SelectedServiceInput {
+  serviceId: string;
+  quantity: number;
+}
+
 export interface PaymentRecordItem {
   id: string;
   reservationId: string;
@@ -107,10 +145,12 @@ export interface ReservationItem {
   specialRequests: string | null;
   status: ReservationStatus;
   ratePerNight: number;
+  servicesTotal: number;
   totalAmount: number;
   currency: string;
   createdAt: string;
   allocatedRooms: RoomAllocationItem[];
+  additionalServices: ReservationServiceItem[];
   payment: PaymentRecordItem | null;
 }
 
@@ -193,10 +233,15 @@ interface DemoAllocationRecord {
 interface DemoStoreState {
   roomTypes: RoomTypeItem[];
   facilities: FacilityItem[];
+  additionalServices: AdditionalServiceItem[];
   rooms: RoomUnitItem[];
   users: DemoUserRecord[];
-  reservations: Omit<ReservationItem, "guestName" | "guestEmail" | "guestPhone" | "roomTypeName" | "allocatedRooms" | "payment">[];
+  reservations: Omit<
+    ReservationItem,
+    "guestName" | "guestEmail" | "guestPhone" | "roomTypeName" | "allocatedRooms" | "additionalServices" | "payment"
+  >[];
   allocations: DemoAllocationRecord[];
+  reservationServices: ReservationServiceItem[];
   payments: PaymentRecordItem[];
   tasks: Array<{
     id: string;
@@ -372,6 +417,34 @@ export function formatRupiah(amount: number): string {
     currency: "IDR",
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+export function formatServicePricingUnit(unit: ServicePricingUnit): string {
+  switch (unit) {
+    case "per_night":
+      return "/ night";
+    case "per_guest":
+      return "/ guest";
+    case "per_event":
+      return "/ event";
+    default:
+      return "/ stay";
+  }
+}
+
+export function formatServiceCategoryLabel(category: AdditionalServiceCategory): string {
+  switch (category) {
+    case "dining":
+      return "Dining";
+    case "wellness":
+      return "Spa & Wellness";
+    case "event":
+      return "Hall & Events";
+    case "transport":
+      return "Transport";
+    case "comfort":
+      return "Room Comfort";
+  }
 }
 
 export function formatShortDate(date: string): string {
@@ -686,6 +759,7 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: "Quiet room preferred",
       status: "pending",
       ratePerNight: 450000,
+      servicesTotal: 0,
       totalAmount: 900000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -1) + "T09:00:00.000Z",
@@ -704,6 +778,7 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: "Early check-in if ready",
       status: "confirmed",
       ratePerNight: 750000,
+      servicesTotal: 0,
       totalAmount: 1500000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -2) + "T10:30:00.000Z",
@@ -722,6 +797,7 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: null,
       status: "checked_in",
       ratePerNight: 750000,
+      servicesTotal: 0,
       totalAmount: 2250000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -3) + "T14:00:00.000Z",
@@ -740,6 +816,7 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: null,
       status: "completed",
       ratePerNight: 450000,
+      servicesTotal: 0,
       totalAmount: 1350000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -6) + "T11:00:00.000Z",
@@ -758,6 +835,7 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: "Guest changed travel plans",
       status: "cancelled",
       ratePerNight: 1500000,
+      servicesTotal: 0,
       totalAmount: 3000000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -5) + "T08:00:00.000Z",
@@ -776,6 +854,7 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: "Non-smoking floor",
       status: "pending",
       ratePerNight: 450000,
+      servicesTotal: 0,
       totalAmount: 900000,
       currency: "IDR",
       createdAt: baseToday + "T07:30:00.000Z",
@@ -794,7 +873,8 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: null,
       status: "completed",
       ratePerNight: 450000,
-      totalAmount: 900000,
+      servicesTotal: 500000,
+      totalAmount: 1400000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -26) + "T10:00:00.000Z",
     },
@@ -812,7 +892,8 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: null,
       status: "completed",
       ratePerNight: 750000,
-      totalAmount: 1500000,
+      servicesTotal: 600000,
+      totalAmount: 2100000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -21) + "T11:30:00.000Z",
     },
@@ -830,7 +911,8 @@ function createInitialDemoState(): DemoStoreState {
       specialRequests: null,
       status: "completed",
       ratePerNight: 1500000,
-      totalAmount: 3000000,
+      servicesTotal: 2500000,
+      totalAmount: 5500000,
       currency: "IDR",
       createdAt: addDaysIso(baseToday, -16) + "T09:15:00.000Z",
     },
@@ -957,7 +1039,7 @@ function createInitialDemoState(): DemoStoreState {
     {
       id: "60000000-0000-4000-8000-000000000007",
       reservationId: "40000000-0000-4000-8000-000000000007",
-      amount: 900000,
+      amount: 1400000,
       currency: "IDR",
       status: "paid",
       method: "bank_transfer",
@@ -967,7 +1049,7 @@ function createInitialDemoState(): DemoStoreState {
     {
       id: "60000000-0000-4000-8000-000000000008",
       reservationId: "40000000-0000-4000-8000-000000000008",
-      amount: 1500000,
+      amount: 2100000,
       currency: "IDR",
       status: "paid",
       method: "ewallet",
@@ -977,12 +1059,131 @@ function createInitialDemoState(): DemoStoreState {
     {
       id: "60000000-0000-4000-8000-000000000009",
       reservationId: "40000000-0000-4000-8000-000000000009",
-      amount: 3000000,
+      amount: 5500000,
       currency: "IDR",
       status: "paid",
       method: "debit_card",
       paidAt: addDaysIso(baseToday, -15) + "T14:00:00.000Z",
       notes: null,
+    },
+  ];
+
+  const additionalServices: AdditionalServiceItem[] = [
+    {
+      id: "91000000-0000-4000-8000-000000000001",
+      code: "breakfast",
+      name: "Buffet Breakfast Package",
+      category: "dining",
+      description: "Daily international and Nusantara breakfast buffet for registered guests.",
+      price: 125000,
+      pricingUnit: "per_night",
+      currency: "IDR",
+      image: "https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=900&q=85",
+      isActive: true,
+    },
+    {
+      id: "91000000-0000-4000-8000-000000000002",
+      code: "spa",
+      name: "Signature Aromatherapy Spa",
+      category: "wellness",
+      description: "60-minute relaxing full-body aromatherapy treatment at our wellness lounge.",
+      price: 350000,
+      pricingUnit: "per_stay",
+      currency: "IDR",
+      image: "https://images.unsplash.com/photo-1544161515-4ab6ce6db874?w=900&q=85",
+      isActive: true,
+    },
+    {
+      id: "91000000-0000-4000-8000-000000000003",
+      code: "meeting_hall",
+      name: "Function & Meeting Hall Rental",
+      category: "event",
+      description: "Half-day private meeting or banquet hall equipped with projector, audio, and coffee break.",
+      price: 2500000,
+      pricingUnit: "per_event",
+      currency: "IDR",
+      image: "https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=900&q=85",
+      isActive: true,
+    },
+    {
+      id: "91000000-0000-4000-8000-000000000004",
+      code: "airport_transfer",
+      name: "Private Airport Transfer",
+      category: "transport",
+      description: "Dedicated private chauffeur pick-up or drop-off between the airport and hotel.",
+      price: 250000,
+      pricingUnit: "per_stay",
+      currency: "IDR",
+      isActive: true,
+    },
+    {
+      id: "91000000-0000-4000-8000-000000000005",
+      code: "extra_bed",
+      name: "Extra Bed & Linen Set",
+      category: "comfort",
+      description: "Foldable premium extra bed with fresh pillows and linen per night.",
+      price: 200000,
+      pricingUnit: "per_night",
+      currency: "IDR",
+      isActive: true,
+    },
+  ];
+
+  const reservationServices: ReservationServiceItem[] = [
+    {
+      id: "92000000-0000-4000-8000-000000000001",
+      reservationId: "40000000-0000-4000-8000-000000000007",
+      serviceId: "91000000-0000-4000-8000-000000000001",
+      serviceName: "Buffet Breakfast Package",
+      serviceCategory: "dining",
+      pricingUnit: "per_night",
+      unitPrice: 125000,
+      quantity: 2,
+      subtotal: 250000,
+    },
+    {
+      id: "92000000-0000-4000-8000-000000000002",
+      reservationId: "40000000-0000-4000-8000-000000000007",
+      serviceId: "91000000-0000-4000-8000-000000000004",
+      serviceName: "Private Airport Transfer",
+      serviceCategory: "transport",
+      pricingUnit: "per_stay",
+      unitPrice: 250000,
+      quantity: 1,
+      subtotal: 250000,
+    },
+    {
+      id: "92000000-0000-4000-8000-000000000003",
+      reservationId: "40000000-0000-4000-8000-000000000008",
+      serviceId: "91000000-0000-4000-8000-000000000001",
+      serviceName: "Buffet Breakfast Package",
+      serviceCategory: "dining",
+      pricingUnit: "per_night",
+      unitPrice: 125000,
+      quantity: 2,
+      subtotal: 250000,
+    },
+    {
+      id: "92000000-0000-4000-8000-000000000004",
+      reservationId: "40000000-0000-4000-8000-000000000008",
+      serviceId: "91000000-0000-4000-8000-000000000002",
+      serviceName: "Signature Aromatherapy Spa",
+      serviceCategory: "wellness",
+      pricingUnit: "per_stay",
+      unitPrice: 350000,
+      quantity: 1,
+      subtotal: 350000,
+    },
+    {
+      id: "92000000-0000-4000-8000-000000000005",
+      reservationId: "40000000-0000-4000-8000-000000000009",
+      serviceId: "91000000-0000-4000-8000-000000000003",
+      serviceName: "Function & Meeting Hall Rental",
+      serviceCategory: "event",
+      pricingUnit: "per_event",
+      unitPrice: 2500000,
+      quantity: 1,
+      subtotal: 2500000,
     },
   ];
 
@@ -1052,10 +1253,12 @@ function createInitialDemoState(): DemoStoreState {
   return {
     roomTypes,
     facilities,
+    additionalServices,
     rooms,
     users,
     reservations,
     allocations,
+    reservationServices,
     payments,
     tasks,
     sequence: 100,
@@ -1078,6 +1281,12 @@ function readDemoStore(): DemoStoreState {
       const initial = createInitialDemoState();
       window.localStorage.setItem(DEMO_STORE_KEY, JSON.stringify(initial));
       return initial;
+    }
+    if (!Array.isArray(parsed.additionalServices) || !Array.isArray(parsed.reservationServices)) {
+      const initial = createInitialDemoState();
+      parsed.additionalServices = parsed.additionalServices ?? initial.additionalServices;
+      parsed.reservationServices = parsed.reservationServices ?? initial.reservationServices;
+      window.localStorage.setItem(DEMO_STORE_KEY, JSON.stringify(parsed));
     }
     return parsed;
   } catch {
@@ -1148,13 +1357,23 @@ function buildDemoReservationItem(
       };
     });
 
+  const additionalServices = (store.reservationServices ?? []).filter(
+    (s) => s.reservationId === res.id,
+  );
+  const servicesTotal =
+    typeof res.servicesTotal === "number"
+      ? res.servicesTotal
+      : additionalServices.reduce((sum, s) => sum + s.subtotal, 0);
+
   return {
     ...res,
+    servicesTotal,
     guestName: guest?.fullName ?? "Guest",
     guestEmail: guest?.email ?? "-",
     guestPhone: guest?.phone ?? "-",
     roomTypeName: roomType?.name ?? "Room",
     allocatedRooms,
+    additionalServices,
     payment,
   };
 }
@@ -1635,6 +1854,153 @@ export async function listFacilities(activeOnly = true): Promise<FacilityItem[]>
   return activeOnly ? store.facilities.filter((f) => f.isActive) : [...store.facilities];
 }
 
+export async function listAdditionalServices(
+  activeOnly = true,
+): Promise<AdditionalServiceItem[]> {
+  const client = getSupabaseClient();
+  if (client) {
+    let query = client
+      .from("additional_services")
+      .select("*")
+      .order("category", { ascending: true })
+      .order("price", { ascending: true });
+    if (activeOnly) query = query.eq("is_active", true);
+    const { data, error } = await query;
+    if (error) {
+      throw new Error(resolveFriendlyError(error, "Failed to load additional services."));
+    }
+    return (data ?? []).map((s) => ({
+      id: String(s.id),
+      code: String(s.code),
+      name: String(s.name),
+      category: (s.category as AdditionalServiceCategory) ?? "comfort",
+      description: String(s.description ?? ""),
+      price: Number(s.price),
+      pricingUnit: (s.pricing_unit as ServicePricingUnit) ?? "per_stay",
+      currency: String(s.currency ?? "IDR"),
+      image: typeof s.image_url === "string" && s.image_url.trim() ? s.image_url.trim() : undefined,
+      isActive: Boolean(s.is_active),
+    }));
+  }
+
+  const store = readDemoStore();
+  const list = store.additionalServices ?? [];
+  return activeOnly ? list.filter((s) => s.isActive) : [...list];
+}
+
+export async function saveAdditionalService(input: {
+  id?: string;
+  name: string;
+  category: AdditionalServiceCategory;
+  description: string;
+  price: number;
+  pricingUnit: ServicePricingUnit;
+  isActive: boolean;
+}): Promise<void> {
+  const name = input.name.trim();
+  const description = input.description.trim();
+  if (!name || !description) {
+    throw new Error("Service name and description are required.");
+  }
+  if (!Number.isFinite(input.price) || input.price <= 0) {
+    throw new Error("Service price must be greater than 0.");
+  }
+
+  const code = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  const client = getSupabaseClient();
+  if (client) {
+    if (input.id) {
+      const { error } = await client
+        .from("additional_services")
+        .update({
+          name,
+          category: input.category,
+          description,
+          price: input.price,
+          pricing_unit: input.pricingUnit,
+          is_active: input.isActive,
+        })
+        .eq("id", input.id);
+      if (error) {
+        throw new Error(resolveFriendlyError(error, "Unable to update additional service."));
+      }
+    } else {
+      const { error } = await client.from("additional_services").insert({
+        code: code || `svc_${Date.now()}`,
+        name,
+        category: input.category,
+        description,
+        price: input.price,
+        pricing_unit: input.pricingUnit,
+        currency: "IDR",
+        is_active: input.isActive,
+      });
+      if (error) {
+        throw new Error(resolveFriendlyError(error, "Unable to create additional service."));
+      }
+    }
+    return;
+  }
+
+  const store = readDemoStore();
+  const list = store.additionalServices ?? [];
+  const duplicate = list.some(
+    (s) => s.name.toLowerCase() === name.toLowerCase() && s.id !== input.id,
+  );
+  if (duplicate) {
+    throw new Error("An additional service with this name already exists.");
+  }
+
+  if (input.id) {
+    const existing = list.find((s) => s.id === input.id);
+    if (!existing) throw new Error("Additional service not found.");
+    existing.name = name;
+    existing.category = input.category;
+    existing.description = description;
+    existing.price = input.price;
+    existing.pricingUnit = input.pricingUnit;
+    existing.isActive = input.isActive;
+  } else {
+    list.push({
+      id: nextDemoId(store, "svc"),
+      code: code || `svc_${store.sequence}`,
+      name,
+      category: input.category,
+      description,
+      price: input.price,
+      pricingUnit: input.pricingUnit,
+      currency: "IDR",
+      isActive: input.isActive,
+    });
+  }
+  store.additionalServices = list;
+  writeDemoStore(store);
+}
+
+export async function deleteAdditionalService(serviceId: string): Promise<void> {
+  const session = getAuthSession();
+  if (!isSuperAdminRole(session?.role)) {
+    throw new Error("Only Super Admin can delete additional services.");
+  }
+
+  const client = getSupabaseClient();
+  if (client) {
+    const { error } = await client.from("additional_services").delete().eq("id", serviceId);
+    if (error) {
+      throw new Error(resolveFriendlyError(error, "Unable to delete additional service."));
+    }
+    return;
+  }
+
+  const store = readDemoStore();
+  store.additionalServices = (store.additionalServices ?? []).filter((s) => s.id !== serviceId);
+  writeDemoStore(store);
+}
+
 export async function getRoomTypeAvailability(input: {
   checkInDate: string;
   checkOutDate: string;
@@ -1780,6 +2146,25 @@ function mapSupabaseReservationRow(row: Record<string, unknown>): ReservationIte
       };
     });
 
+  const servicesRaw = Array.isArray(row.reservation_services) ? row.reservation_services : [];
+  const additionalServices: ReservationServiceItem[] = servicesRaw.map(
+    (s: Record<string, unknown>) => ({
+      id: String(s.id),
+      reservationId: String(s.reservation_id ?? row.id),
+      serviceId: String(s.service_id),
+      serviceName: String(s.service_name),
+      serviceCategory: (s.service_category as AdditionalServiceCategory) ?? "comfort",
+      pricingUnit: (s.pricing_unit as ServicePricingUnit) ?? "per_stay",
+      unitPrice: Number(s.unit_price),
+      quantity: Number(s.quantity),
+      subtotal: Number(s.subtotal),
+    }),
+  );
+  const servicesTotal =
+    typeof row.services_total === "number" || typeof row.services_total === "string"
+      ? Number(row.services_total)
+      : additionalServices.reduce((sum, s) => sum + s.subtotal, 0);
+
   return {
     id: String(row.id),
     reservationCode: String(row.reservation_code),
@@ -1798,10 +2183,12 @@ function mapSupabaseReservationRow(row: Record<string, unknown>): ReservationIte
     specialRequests: typeof row.special_requests === "string" ? row.special_requests : null,
     status: row.status as ReservationStatus,
     ratePerNight: Number(row.rate_per_night),
+    servicesTotal,
     totalAmount: Number(row.total_amount),
     currency: String(row.currency ?? "IDR"),
     createdAt: String(row.created_at),
     allocatedRooms,
+    additionalServices,
     payment: pay
       ? {
           id: String(pay.id),
@@ -1819,7 +2206,7 @@ function mapSupabaseReservationRow(row: Record<string, unknown>): ReservationIte
 }
 
 const SUPABASE_RESERVATION_SELECT =
-  "*, guest:profiles!reservations_guest_id_fkey(id,full_name,email,phone), room_type:room_types(id,code,name), payment:payments(*), reservation_rooms(id,room_id,released_at,room:rooms(id,room_number,floor,occupancy_status,housekeeping_status))";
+  "*, guest:profiles!reservations_guest_id_fkey(id,full_name,email,phone), room_type:room_types(id,code,name), payment:payments(*), reservation_services(*), reservation_rooms(id,room_id,released_at,room:rooms(id,room_number,floor,occupancy_status,housekeeping_status))";
 
 export async function listReservations(options?: {
   onlyMine?: boolean;
@@ -1919,6 +2306,7 @@ export async function createReservation(input: {
   children?: number;
   roomCount?: number;
   specialRequests?: string | null;
+  selectedServices?: SelectedServiceInput[];
 }): Promise<ReservationItem> {
   const session = getAuthSession();
   if (!session) {
@@ -1935,6 +2323,9 @@ export async function createReservation(input: {
 
   const roomCount = input.roomCount ?? 1;
   const children = input.children ?? 0;
+  const cleanServices = (input.selectedServices ?? [])
+    .filter((s) => s.serviceId && s.quantity >= 1)
+    .map((s) => ({ serviceId: s.serviceId, quantity: Math.min(20, Math.floor(s.quantity)) }));
 
   const client = getSupabaseClient();
   if (client) {
@@ -1947,6 +2338,10 @@ export async function createReservation(input: {
       p_room_count: roomCount,
       p_special_requests: input.specialRequests?.trim() || null,
       p_guest_id: null,
+      p_services: cleanServices.map((s) => ({
+        service_id: s.serviceId,
+        quantity: s.quantity,
+      })),
     });
     if (error || !data) {
       throw new Error(resolveFriendlyError(error, "Could not create reservation."));
@@ -2010,7 +2405,32 @@ export async function createReservation(input: {
   store.sequence += 1;
   const resId = nextDemoId(store, "res");
   const resCode = `SCA-${new Date().getFullYear()}-${String(store.sequence).padStart(3, "0")}`;
-  const totalAmount = rt.ratePerNight * nights * roomCount;
+
+  const serviceItems: ReservationServiceItem[] = [];
+  for (const selected of cleanServices) {
+    const svc = (store.additionalServices ?? []).find(
+      (s) => s.id === selected.serviceId && s.isActive,
+    );
+    if (!svc) {
+      throw new Error("Selected additional service is unavailable.");
+    }
+    const billedQty =
+      svc.pricingUnit === "per_night" ? selected.quantity * nights : selected.quantity;
+    serviceItems.push({
+      id: nextDemoId(store, "rsvc"),
+      reservationId: resId,
+      serviceId: svc.id,
+      serviceName: svc.name,
+      serviceCategory: svc.category,
+      pricingUnit: svc.pricingUnit,
+      unitPrice: svc.price,
+      quantity: billedQty,
+      subtotal: svc.price * billedQty,
+    });
+  }
+
+  const servicesTotal = serviceItems.reduce((sum, s) => sum + s.subtotal, 0);
+  const totalAmount = rt.ratePerNight * nights * roomCount + servicesTotal;
 
   store.reservations.unshift({
     id: resId,
@@ -2026,10 +2446,15 @@ export async function createReservation(input: {
     specialRequests: input.specialRequests?.trim() || null,
     status: "pending",
     ratePerNight: rt.ratePerNight,
+    servicesTotal,
     totalAmount,
     currency: rt.currency,
     createdAt: new Date().toISOString(),
   });
+
+  if (serviceItems.length > 0) {
+    store.reservationServices = [...(store.reservationServices ?? []), ...serviceItems];
+  }
 
   store.payments.push({
     id: nextDemoId(store, "pay"),
@@ -2064,6 +2489,21 @@ export async function submitOwnPayment(input: {
 
   const client = getSupabaseClient();
   if (client) {
+    if (!resolvedProofPath) {
+      const { data: existingPay } = await client
+        .from("payments")
+        .select("proof_path")
+        .eq("reservation_id", input.reservationId)
+        .maybeSingle();
+      resolvedProofPath =
+        typeof existingPay?.proof_path === "string" && existingPay.proof_path.trim()
+          ? existingPay.proof_path.trim()
+          : null;
+    }
+    if (!resolvedProofPath) {
+      throw new Error("Payment proof upload (PNG, JPG, or PDF) is required.");
+    }
+
     const { data, error } = await client.rpc("submit_own_payment", {
       p_reservation_id: input.reservationId,
       p_method: input.method,
@@ -2102,13 +2542,15 @@ export async function submitOwnPayment(input: {
   if (payment.status === "paid") {
     throw new Error("Payment is already marked as paid.");
   }
+  const finalProofPath = resolvedProofPath ?? payment.proofPath ?? null;
+  if (!finalProofPath) {
+    throw new Error("Payment proof upload (PNG, JPG, or PDF) is required.");
+  }
   payment.method = input.method;
   if (input.notes?.trim()) {
     payment.notes = input.notes.trim();
   }
-  if (resolvedProofPath) {
-    payment.proofPath = resolvedProofPath;
-  }
+  payment.proofPath = finalProofPath;
   writeDemoStore(store);
   return { ...payment };
 }

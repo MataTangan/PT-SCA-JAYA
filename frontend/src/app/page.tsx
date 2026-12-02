@@ -7,10 +7,16 @@ import { useRouter } from "next/navigation";
 import AccountDropdown from "@/components/ui/AccountDropdown";
 import SelectDropdown from "@/components/ui/SelectDropdown";
 import {
+  addDaysIso,
+  formatRupiah,
+  formatServiceCategoryLabel,
+  formatServicePricingUnit,
+  listAdditionalServices,
   listFacilities,
   listRoomTypes,
   todayIso,
   useHotelRefreshSignal,
+  type AdditionalServiceItem,
   type FacilityItem,
   type RoomTypeItem,
 } from "@/lib/hotelService";
@@ -36,17 +42,19 @@ export default function Home() {
 
   const [rooms, setRooms] = useState<RoomTypeItem[]>([]);
   const [facilities, setFacilities] = useState<FacilityItem[]>([]);
+  const [additionalServices, setAdditionalServices] = useState<AdditionalServiceItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
 
   const todayStr = todayIso();
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([listRoomTypes(true), listFacilities(true)])
-      .then(([roomList, facilityList]) => {
+    Promise.all([listRoomTypes(true), listFacilities(true), listAdditionalServices(true)])
+      .then(([roomList, facilityList, serviceList]) => {
         if (cancelled) return;
         setRooms(roomList);
         setFacilities(facilityList.filter((f) => f.category === "hotel" && Boolean(f.image)));
+        setAdditionalServices(serviceList);
       })
       .catch(() => {
         // Keep empty fallback notice if network fails
@@ -286,7 +294,7 @@ export default function Home() {
               <input
                 id="home-check-out"
                 type="date"
-                min={checkIn || todayStr}
+                min={checkIn ? addDaysIso(checkIn, 1) : addDaysIso(todayStr, 1)}
                 value={checkOut}
                 onChange={(e) => {
                   setDateError("");
@@ -607,6 +615,60 @@ export default function Home() {
               </div>
             </div>
           </div>
+
+          {/* PAID ADD-ON SERVICES (SEPARATED FROM ROOM CATEGORIES) */}
+          {additionalServices.length > 0 && (
+            <div className="mt-12 rounded-[18px] border border-[#E2D8C8] bg-[#FFFDFA] px-6 py-8">
+              <div className="mb-7 flex flex-col justify-between gap-3 md:flex-row md:items-end">
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.24em] text-[#785E33]">
+                    PAID ADD-ON SERVICES
+                  </p>
+                  <h3 className="mt-2 font-serif text-2xl font-semibold text-[#192B35] sm:text-3xl">
+                    Curated Dining, Spa &amp; <span className="italic text-[#785E33]">Hall Rentals</span>
+                  </h3>
+                </div>
+                <p className="max-w-md text-xs leading-6 text-gray-600">
+                  Separate from room categories — customize your reservation with optional paid
+                  services during booking.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {additionalServices.map((svc) => (
+                  <article
+                    key={svc.id}
+                    className="flex flex-col justify-between rounded-2xl border border-[#E2D8C8] bg-[#FAF7F1] p-5"
+                  >
+                    <div>
+                      <span className="inline-block rounded-full bg-[#EFE9DE] px-3 py-1 text-[10px] font-semibold tracking-[0.12em] text-[#785E33]">
+                        {formatServiceCategoryLabel(svc.category).toUpperCase()}
+                      </span>
+                      <h4 className="mt-3 font-serif text-xl font-semibold text-[#192B35]">
+                        {svc.name}
+                      </h4>
+                      <p className="mt-2 text-xs leading-6 text-gray-700">{svc.description}</p>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between border-t border-[#E2D8C8] pt-3.5">
+                      <p className="text-sm font-semibold text-[#192B35]">
+                        {formatRupiah(svc.price)}{" "}
+                        <span className="text-[11px] font-normal text-gray-600">
+                          {formatServicePricingUnit(svc.pricingUnit)}
+                        </span>
+                      </p>
+                      <a
+                        href="#booking"
+                        className="text-[11px] font-semibold tracking-[0.12em] text-[#785E33] hover:text-[#192B35]"
+                      >
+                        ADD TO STAY →
+                      </a>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

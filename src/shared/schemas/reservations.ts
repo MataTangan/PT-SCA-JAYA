@@ -140,10 +140,9 @@ export const submitOwnPaymentSchema = z.object({
   proofPath: z
     .string()
     .trim()
+    .min(1, "Payment proof upload is required")
     .max(500)
-    .refine((value) => !/^data:/i.test(value), "Base64 data URLs are not allowed")
-    .nullable()
-    .optional(),
+    .refine((value) => !/^data:/i.test(value), "Base64 data URLs are not allowed"),
 });
 
 export type CreatePaymentRecordInput = z.infer<typeof createPaymentRecordSchema>;

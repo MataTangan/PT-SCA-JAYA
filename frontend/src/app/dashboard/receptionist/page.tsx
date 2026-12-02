@@ -276,6 +276,13 @@ export default function ReceptionistDashboard() {
                   </thead>
 
                   <tbody className="divide-y divide-[#EAE7E1]">
+                    {loading && (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-[#6E655A]">
+                          Loading recent reservations...
+                        </td>
+                      </tr>
+                    )}
                     {!loading &&
                       recentReservations.map((reservation) => (
                         <tr key={reservation.id} className="transition hover:bg-[#FAF8F4]">

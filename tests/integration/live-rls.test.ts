@@ -87,6 +87,7 @@ describe.skipIf(!enabled)("live database RLS against the seeded demo project", (
       p_reservation_id: USER_FOUR_RESERVATION,
       p_method: "bank_transfer",
       p_notes: "Live RLS test transfer proof",
+      p_proof_path: `${USER_FOUR_RESERVATION}/live-rls-receipt.png`,
     });
     expect(payment.error).toBeNull();
     expect(payment.data?.status).toBe("unpaid");

@@ -17,7 +17,7 @@ import {
   type RoomTypeAvailabilityItem,
   type RoomTypeItem,
 } from "@/lib/hotelService";
-import { isCustomerRole, useAuthSession } from "@/lib/rbac";
+import { canAccessPortal, useAuthSession } from "@/lib/rbac";
 
 const GUEST_OPTIONS = [
   { value: "1", label: "1 Guest" },
@@ -173,7 +173,7 @@ function RoomSearchResults() {
   }
 
   const formatPrice = (price: number) => new Intl.NumberFormat("id-ID").format(price);
-  const customerLoggedIn = hydrated && session && isCustomerRole(session.role);
+  const customerLoggedIn = hydrated && session && canAccessPortal(session.role, "guest");
 
   return (
     <main className="min-h-screen bg-[#F5F0E8] text-[#343A3D]">
@@ -513,7 +513,11 @@ function RoomSearchResults() {
                       <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-gray-600 sm:gap-x-7">
                         <span>{room.sizeSqm} m²</span>
                         <span>Up to {room.capacity} Guests</span>
-                        <span>{room.bedType} Bed</span>
+                        <span>
+                          {room.bedType.toLowerCase().includes("bed")
+                            ? room.bedType
+                            : `${room.bedType} Bed`}
+                        </span>
                       </div>
 
                       {room.facilities.length > 0 && (

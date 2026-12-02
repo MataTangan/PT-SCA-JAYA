@@ -8,6 +8,8 @@ import GuestTopbar from "@/components/guest/Topbar";
 import {
   cancelReservation,
   formatRupiah,
+  formatServiceCategoryLabel,
+  formatServicePricingUnit,
   formatShortDate,
   getReservationByIdOrCode,
   useHotelRefreshSignal,
@@ -59,6 +61,10 @@ export default function ReservationDetailPage() {
     setErrorMsg("");
     try {
       await cancelReservation(reservation.id, "Cancelled by guest via portal");
+      const refreshed = await getReservationByIdOrCode(reservation.id);
+      if (refreshed) {
+        setReservation(refreshed);
+      }
       setConfirmCancelOpen(false);
       setFeedbackMsg("Reservation has been cancelled.");
     } catch (err) {
@@ -213,6 +219,38 @@ export default function ReservationDetailPage() {
                     </div>
                   )}
 
+                  {reservation.additionalServices.length > 0 && (
+                    <div className="border-b border-[#E2D8C8] pb-5">
+                      <p className="text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
+                        PAID ADDITIONAL SERVICES
+                      </p>
+                      <div className="mt-3 space-y-2.5">
+                        {reservation.additionalServices.map((svc) => (
+                          <div
+                            key={svc.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] px-3.5 py-2.5 text-xs"
+                          >
+                            <div>
+                              <span className="font-semibold text-[#192B35]">
+                                {svc.serviceName}
+                              </span>
+                              <span className="ml-2 rounded-full bg-[#EFE9DE] px-2 py-0.5 text-[10px] font-medium text-[#785E33]">
+                                {formatServiceCategoryLabel(svc.serviceCategory)}
+                              </span>
+                              <p className="mt-0.5 text-[11px] text-gray-600">
+                                {formatRupiah(svc.unitPrice)}{" "}
+                                {formatServicePricingUnit(svc.pricingUnit)} × {svc.quantity}
+                              </p>
+                            </div>
+                            <span className="font-semibold text-[#192B35]">
+                              {formatRupiah(svc.subtotal)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* PAYMENT INFORMATION */}
                   <div>
                     <p className="text-[10px] font-semibold tracking-[0.15em] text-[#785E33]">
@@ -265,9 +303,28 @@ export default function ReservationDetailPage() {
                   <div className="mt-4 flex justify-between gap-3 text-xs sm:text-sm">
                     <span className="text-gray-600">Duration × Rooms</span>
                     <span className="font-medium text-[#192B35]">
-                      {reservation.nights} Nights × {reservation.roomCount}
+                      {reservation.nights} {reservation.nights === 1 ? "Night" : "Nights"} ×{" "}
+                      {reservation.roomCount}
                     </span>
                   </div>
+
+                  <div className="mt-4 flex justify-between gap-3 text-xs sm:text-sm">
+                    <span className="text-gray-600">Room Subtotal</span>
+                    <span className="font-medium text-[#192B35]">
+                      {formatRupiah(
+                        reservation.ratePerNight * reservation.nights * reservation.roomCount,
+                      )}
+                    </span>
+                  </div>
+
+                  {reservation.servicesTotal > 0 && (
+                    <div className="mt-4 flex justify-between gap-3 text-xs sm:text-sm">
+                      <span className="text-gray-600">Additional Services</span>
+                      <span className="font-medium text-[#192B35]">
+                        {formatRupiah(reservation.servicesTotal)}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="mt-5 border-t border-[#E2D8C8] pt-4 sm:mt-6 sm:pt-5">
                     <p className="text-[10px] tracking-[0.15em] text-gray-500">TOTAL PAYMENT</p>

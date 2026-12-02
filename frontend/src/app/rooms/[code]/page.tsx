@@ -16,7 +16,7 @@ import {
   useHotelRefreshSignal,
   type RoomTypeItem,
 } from "@/lib/hotelService";
-import { isCustomerRole, useAuthSession } from "@/lib/rbac";
+import { canAccessPortal, useAuthSession } from "@/lib/rbac";
 
 const GUEST_OPTIONS = [
   { value: "1", label: "1 Guest" },
@@ -98,7 +98,7 @@ function RoomDetailContent() {
     };
   }, [rawCode, checkIn, checkOut, nights, fetchKey]);
 
-  const customerLoggedIn = hydrated && session && isCustomerRole(session.role);
+  const customerLoggedIn = hydrated && session && canAccessPortal(session.role, "guest");
   const soldOut = availableCount !== null && availableCount <= 0;
   const exceedsCapacity = room ? guestNum > room.capacity : false;
   const totalAmount = room && nights > 0 ? room.ratePerNight * nights : 0;
@@ -231,7 +231,11 @@ function RoomDetailContent() {
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-[#785E33]">
                         BEDDING
                       </p>
-                      <p className="mt-1.5 text-sm font-semibold text-[#192B35]">{room.bedType}</p>
+                      <p className="mt-1.5 text-sm font-semibold text-[#192B35]">
+                        {room.bedType.toLowerCase().includes("bed")
+                          ? room.bedType
+                          : `${room.bedType} Bed`}
+                      </p>
                     </div>
                   </div>
 

@@ -291,6 +291,7 @@ export interface Database {
           special_requests: string | null;
           status: ReservationStatus;
           rate_per_night: number;
+          services_total: number;
           total_amount: number;
           currency: string;
           created_by: string | null;
@@ -313,6 +314,7 @@ export interface Database {
           special_requests?: string | null;
           status?: ReservationStatus;
           rate_per_night: number;
+          services_total?: number;
           total_amount: number;
           currency?: string;
           created_by?: string | null;
@@ -335,6 +337,7 @@ export interface Database {
           special_requests?: string | null;
           status?: ReservationStatus;
           rate_per_night?: number;
+          services_total?: number;
           total_amount?: number;
           currency?: string;
           created_by?: string | null;
@@ -342,6 +345,90 @@ export interface Database {
           cancellation_reason?: string | null;
           created_at?: string;
           updated_at?: string;
+        };
+        Relationships: [];
+      };
+      additional_services: {
+        Row: {
+          id: string;
+          code: string;
+          name: string;
+          category: string;
+          description: string | null;
+          price: number;
+          pricing_unit: string;
+          currency: string;
+          image_url: string | null;
+          is_active: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          code: string;
+          name: string;
+          category: string;
+          description?: string | null;
+          price: number;
+          pricing_unit?: string;
+          currency?: string;
+          image_url?: string | null;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          code?: string;
+          name?: string;
+          category?: string;
+          description?: string | null;
+          price?: number;
+          pricing_unit?: string;
+          currency?: string;
+          image_url?: string | null;
+          is_active?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      reservation_services: {
+        Row: {
+          id: string;
+          reservation_id: string;
+          service_id: string;
+          service_name: string;
+          service_category: string;
+          pricing_unit: string;
+          unit_price: number;
+          quantity: number;
+          subtotal: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          reservation_id: string;
+          service_id: string;
+          service_name: string;
+          service_category: string;
+          pricing_unit: string;
+          unit_price: number;
+          quantity?: number;
+          subtotal: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          reservation_id?: string;
+          service_id?: string;
+          service_name?: string;
+          service_category?: string;
+          pricing_unit?: string;
+          unit_price?: number;
+          quantity?: number;
+          subtotal?: number;
+          created_at?: string;
         };
         Relationships: [];
       };
@@ -557,6 +644,7 @@ export interface Database {
           p_room_count?: number;
           p_special_requests?: string | null;
           p_guest_id?: string | null;
+          p_services?: Json;
         };
         Returns: Database["public"]["Tables"]["reservations"]["Row"];
       };
