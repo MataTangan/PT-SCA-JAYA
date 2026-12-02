@@ -56,13 +56,17 @@ describe("reports service", () => {
     expect(summary.unpaidPayments).toBe(3);
   });
 
-  it("allows admin to read occupancy reports but restricts financial revenue reports to superadmin", async () => {
+  it("allows admin and superadmin to read occupancy and revenue reports while rejecting receptionist and guest", async () => {
     const adminMock = createMockSupabase({
       tables: {
-        profiles: { data: { is_active: true, role: { slug: "admin" } }, error: null },
+        profiles: [
+          { data: { is_active: true, role: { slug: "admin" } }, error: null },
+          { data: { is_active: true, role: { slug: "admin" } }, error: null },
+        ],
       },
       rpc: {
         report_occupancy: { data: { total_rooms: 12, occupied_room_nights: 10 }, error: null },
+        report_revenue: { data: { gross_reservation_value: 2500000 }, error: null },
       },
     });
     const adminService = createReportsService(adminMock.client);
@@ -72,6 +76,34 @@ describe("reports service", () => {
     ).resolves.toMatchObject({ total_rooms: 12 });
     await expect(
       adminService.getRevenueReport({ from: "2026-11-01", to: "2026-11-30" }),
+    ).resolves.toMatchObject({ gross_reservation_value: 2500000 });
+
+    const receptionistMock = createMockSupabase({
+      tables: {
+        profiles: [
+          { data: { is_active: true, role: { slug: "receptionist" } }, error: null },
+          { data: { is_active: true, role: { slug: "receptionist" } }, error: null },
+        ],
+      },
+    });
+    const receptionistService = createReportsService(receptionistMock.client);
+    await expect(
+      receptionistService.getOccupancyReport({ from: "2026-11-01", to: "2026-11-30" }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(
+      receptionistService.getRevenueReport({ from: "2026-11-01", to: "2026-11-30" }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+
+    const guestMock = createMockSupabase({
+      tables: {
+        profiles: { data: { is_active: true, role: { slug: "guest" } }, error: null },
+      },
+    });
+    await expect(
+      createReportsService(guestMock.client).getRevenueReport({
+        from: "2026-11-01",
+        to: "2026-11-30",
+      }),
     ).rejects.toBeInstanceOf(AuthorizationError);
 
     const superMock = createMockSupabase({

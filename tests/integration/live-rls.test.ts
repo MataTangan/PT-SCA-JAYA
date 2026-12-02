@@ -123,7 +123,7 @@ describe.skipIf(!enabled)("live database RLS against the seeded demo project", (
     expect(new Set(data?.map((row) => row.id)).size).toBeGreaterThanOrEqual(6);
   });
 
-  it("denies revenue reports to receptionist and admin", async () => {
+  it("denies revenue reports to receptionist while allowing admin and superadmin", async () => {
     const receptionist = await signIn("receptionist@hotel-sca.test");
     const receptionistReport = await receptionist.rpc("report_revenue", {
       p_from: "2026-01-01",
@@ -143,7 +143,8 @@ describe.skipIf(!enabled)("live database RLS against the seeded demo project", (
       p_from: "2026-01-01",
       p_to: "2026-12-31",
     });
-    expect(adminRevenue.error).not.toBeNull();
+    expect(adminRevenue.error).toBeNull();
+    expect(adminRevenue.data).toHaveProperty("gross_reservation_value");
   });
 
   it("allows superadmins to read financial revenue reports", async () => {

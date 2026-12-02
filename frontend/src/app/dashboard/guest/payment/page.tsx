@@ -14,6 +14,7 @@ import {
   listReservations,
   submitOwnPayment,
   useHotelRefreshSignal,
+  validatePaymentProofFile,
   type PaymentMethod,
   type ReservationItem,
 } from "@/lib/hotelService";
@@ -93,6 +94,13 @@ function PaymentContent() {
     };
   }, [selectedReservationId, refreshSignal]);
 
+  useEffect(() => {
+    if (!proofPreviewUrl) return;
+    return () => {
+      URL.revokeObjectURL(proofPreviewUrl);
+    };
+  }, [proofPreviewUrl]);
+
   async function handleSubmitPayment() {
     if (!reservation) return;
     setErrorMsg("");
@@ -100,6 +108,10 @@ function PaymentContent() {
     setSubmitting(true);
 
     try {
+      if (proofFile) {
+        validatePaymentProofFile(proofFile);
+      }
+
       const combinedNotes = [proofFile ? `Receipt: ${proofFile.name}` : "", referenceNotes.trim()]
         .filter(Boolean)
         .join(" | ");
@@ -108,7 +120,7 @@ function PaymentContent() {
         reservationId: reservation.id,
         method,
         notes: combinedNotes || `Submitted via ${method.replace("_", " ")}`,
-        proofDataUrl: proofPreviewUrl,
+        proofFile,
       });
 
       setStatusMessage(
@@ -264,7 +276,9 @@ function PaymentContent() {
                         <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#E2D8C8] bg-[#F5F0E8] px-4 py-6 text-center transition hover:border-[#C6A46A]">
                           <span className="text-2xl text-[#785E33]">↑</span>
                           <span className="mt-2 text-xs font-semibold text-[#192B35]">
-                            {proofFile ? proofFile.name : "Choose receipt file (PNG, JPG, PDF)"}
+                            {proofFile
+                              ? proofFile.name
+                              : "Choose receipt file (PNG, JPG, PDF · max 2 MB)"}
                           </span>
                           <input
                             type="file"
@@ -272,26 +286,46 @@ function PaymentContent() {
                             className="hidden"
                             onChange={(event) => {
                               const file = event.target.files?.[0] || null;
-                              setProofFile(file);
                               setStatusMessage("");
-                              if (
-                                file &&
-                                (file.type === "image/png" || file.type === "image/jpeg") &&
-                                file.size <= 500 * 1024
-                              ) {
-                                const reader = new FileReader();
-                                reader.onload = () => {
-                                  if (typeof reader.result === "string") {
-                                    setProofPreviewUrl(reader.result);
-                                  }
-                                };
-                                reader.readAsDataURL(file);
-                              } else {
+                              setErrorMsg("");
+                              if (!file) {
+                                setProofFile(null);
                                 setProofPreviewUrl(null);
+                                return;
+                              }
+                              try {
+                                validatePaymentProofFile(file);
+                                setProofFile(file);
+                                if (file.type === "image/png" || file.type === "image/jpeg") {
+                                  setProofPreviewUrl(URL.createObjectURL(file));
+                                } else {
+                                  setProofPreviewUrl(null);
+                                }
+                              } catch (err) {
+                                setProofFile(null);
+                                setProofPreviewUrl(null);
+                                event.target.value = "";
+                                setErrorMsg(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Invalid receipt file selected.",
+                                );
                               }
                             }}
                           />
                         </label>
+                        {proofFile && !proofPreviewUrl && (
+                          <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3 text-xs">
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-[#192B35]">
+                                {proofFile.name}
+                              </p>
+                              <p className="text-[#35553A]">
+                                PDF receipt ready to upload ({Math.ceil(proofFile.size / 1024)} KB)
+                              </p>
+                            </div>
+                          </div>
+                        )}
                         {proofPreviewUrl && (
                           <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#E2D8C8] bg-[#FAF7F1] p-3">
                             <Image

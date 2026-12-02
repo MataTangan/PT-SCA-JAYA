@@ -123,6 +123,7 @@ export interface Database {
           capacity: number;
           size_sqm: number | null;
           bed_type: string | null;
+          image_url: string | null;
           is_active: boolean;
           created_at: string;
           updated_at: string;
@@ -135,6 +136,7 @@ export interface Database {
           capacity: number;
           size_sqm?: number | null;
           bed_type?: string | null;
+          image_url?: string | null;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -147,6 +149,7 @@ export interface Database {
           capacity?: number;
           size_sqm?: number | null;
           bed_type?: string | null;
+          image_url?: string | null;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -200,6 +203,7 @@ export interface Database {
           description: string | null;
           category: string;
           icon: string | null;
+          image_url: string | null;
           is_active: boolean;
           created_at: string;
           updated_at: string;
@@ -211,6 +215,7 @@ export interface Database {
           description?: string | null;
           category?: string;
           icon?: string | null;
+          image_url?: string | null;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -222,6 +227,7 @@ export interface Database {
           description?: string | null;
           category?: string;
           icon?: string | null;
+          image_url?: string | null;
           is_active?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -396,6 +402,7 @@ export interface Database {
           paid_at: string | null;
           recorded_by: string | null;
           notes: string | null;
+          proof_path: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -409,6 +416,7 @@ export interface Database {
           paid_at?: string | null;
           recorded_by?: string | null;
           notes?: string | null;
+          proof_path?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -422,6 +430,7 @@ export interface Database {
           paid_at?: string | null;
           recorded_by?: string | null;
           notes?: string | null;
+          proof_path?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -534,6 +543,10 @@ export interface Database {
         Args: { p_room_type_id: string; p_check_in: string; p_check_out: string };
         Returns: Database["public"]["Tables"]["rooms"]["Row"][];
       };
+      get_room_type_available_count: {
+        Args: { p_room_type_id: string; p_check_in: string; p_check_out: string };
+        Returns: number;
+      };
       create_reservation: {
         Args: {
           p_room_type_id: string;
@@ -576,6 +589,7 @@ export interface Database {
           p_reservation_id: string;
           p_method: PaymentMethod;
           p_notes?: string | null;
+          p_proof_path?: string | null;
         };
         Returns: Database["public"]["Tables"]["payments"]["Row"];
       };

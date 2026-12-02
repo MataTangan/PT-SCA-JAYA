@@ -137,6 +137,13 @@ export const submitOwnPaymentSchema = z.object({
   reservationId: uuidSchema,
   method: paymentMethodSchema,
   notes: z.string().trim().max(1000).nullable().optional(),
+  proofPath: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((value) => !/^data:/i.test(value), "Base64 data URLs are not allowed")
+    .nullable()
+    .optional(),
 });
 
 export type CreatePaymentRecordInput = z.infer<typeof createPaymentRecordSchema>;

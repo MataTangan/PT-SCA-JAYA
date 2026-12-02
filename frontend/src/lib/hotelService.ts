@@ -7,6 +7,7 @@ import {
   fetchSupabaseProfileSession,
   findSeededAccountByEmail,
   getAuthSession,
+  isAdminRole,
   isCustomerRole,
   isSuperAdminRole,
   isValidRoleSlug,
@@ -85,7 +86,7 @@ export interface PaymentRecordItem {
   method: PaymentMethod | null;
   paidAt: string | null;
   notes: string | null;
-  proofDataUrl?: string | null;
+  proofPath?: string | null;
 }
 
 export interface ReservationItem {
@@ -233,6 +234,116 @@ const FACILITY_IMAGES: Record<string, string> = {
   fitness_center: "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=900&q=85",
   meeting_room: "https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=900&q=85",
 };
+
+const PAYMENT_PROOF_BUCKET = "payment-proofs";
+const ROOM_IMAGES_BUCKET = "room-images";
+
+export const PAYMENT_PROOF_MAX_BYTES = 2 * 1024 * 1024;
+export const PAYMENT_PROOF_ALLOWED_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "application/pdf",
+] as const;
+
+export const ROOM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const ROOM_IMAGE_ALLOWED_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+] as const;
+
+function sanitizeStorageFileName(fileName: string): string {
+  const cleaned = fileName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return cleaned || "upload";
+}
+
+export function validatePaymentProofFile(file: File): void {
+  if (
+    !(PAYMENT_PROOF_ALLOWED_TYPES as readonly string[]).includes(file.type)
+  ) {
+    throw new Error("Receipt file must be a PNG, JPG, or PDF document.");
+  }
+  if (file.size <= 0) {
+    throw new Error("Selected receipt file is empty.");
+  }
+  if (file.size > PAYMENT_PROOF_MAX_BYTES) {
+    throw new Error("Receipt file size must not exceed 2 MB.");
+  }
+}
+
+export function validateRoomImageFile(file: File): void {
+  if (!(ROOM_IMAGE_ALLOWED_TYPES as readonly string[]).includes(file.type)) {
+    throw new Error("Room image must be a PNG, JPG, or WEBP file.");
+  }
+  if (file.size <= 0) {
+    throw new Error("Selected room image file is empty.");
+  }
+  if (file.size > ROOM_IMAGE_MAX_BYTES) {
+    throw new Error("Room image size must not exceed 5 MB.");
+  }
+}
+
+export async function uploadPaymentProof(reservationId: string, file: File): Promise<string> {
+  validatePaymentProofFile(file);
+  const objectPath = `${reservationId}/${Date.now()}-${sanitizeStorageFileName(file.name)}`;
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return objectPath;
+  }
+
+  const { error } = await client.storage.from(PAYMENT_PROOF_BUCKET).upload(objectPath, file, {
+    contentType: file.type,
+    upsert: false,
+  });
+  if (error) {
+    throw new Error(resolveFriendlyError(error, "Unable to upload payment receipt."));
+  }
+  return objectPath;
+}
+
+export async function getPaymentProofSignedUrl(proofPath: string): Promise<string | null> {
+  if (!proofPath || /^data:/i.test(proofPath)) {
+    return null;
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return null;
+  }
+  const { data, error } = await client.storage
+    .from(PAYMENT_PROOF_BUCKET)
+    .createSignedUrl(proofPath, 300);
+  if (error || !data?.signedUrl) {
+    throw new Error(resolveFriendlyError(error, "Unable to load payment receipt."));
+  }
+  return data.signedUrl;
+}
+
+export async function uploadRoomTypeImage(roomTypeCode: string, file: File): Promise<string> {
+  validateRoomImageFile(file);
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error(
+      "Room photo uploads require Supabase Storage configuration. Leave blank to use the default catalog image in demo mode.",
+    );
+  }
+  const safeCode = sanitizeStorageFileName(roomTypeCode || "room");
+  const objectPath = `${safeCode}/${Date.now()}-${sanitizeStorageFileName(file.name)}`;
+  const { error } = await client.storage.from(ROOM_IMAGES_BUCKET).upload(objectPath, file, {
+    contentType: file.type,
+    upsert: false,
+  });
+  if (error) {
+    throw new Error(resolveFriendlyError(error, "Unable to upload room image."));
+  }
+  const { data } = client.storage.from(ROOM_IMAGES_BUCKET).getPublicUrl(objectPath);
+  return data.publicUrl;
+}
 
 export function todayIso(): string {
   return new Date().toLocaleDateString("en-CA");
@@ -656,8 +767,8 @@ function createInitialDemoState(): DemoStoreState {
       reservationCode: "SEED-006",
       guestId: "11111111-1111-4111-8111-111111111104",
       roomTypeId: "10000000-0000-4000-8000-000000000001",
-      checkInDate: addDaysIso(baseToday, 5),
-      checkOutDate: addDaysIso(baseToday, 7),
+      checkInDate: addDaysIso(baseToday, 20),
+      checkOutDate: addDaysIso(baseToday, 22),
       nights: 2,
       roomCount: 1,
       adults: 1,
@@ -668,6 +779,60 @@ function createInitialDemoState(): DemoStoreState {
       totalAmount: 900000,
       currency: "IDR",
       createdAt: baseToday + "T07:30:00.000Z",
+    },
+    {
+      id: "40000000-0000-4000-8000-000000000007",
+      reservationCode: "SEED-007",
+      guestId: "11111111-1111-4111-8111-111111111101",
+      roomTypeId: "10000000-0000-4000-8000-000000000001",
+      checkInDate: addDaysIso(baseToday, -25),
+      checkOutDate: addDaysIso(baseToday, -23),
+      nights: 2,
+      roomCount: 1,
+      adults: 2,
+      children: 0,
+      specialRequests: null,
+      status: "completed",
+      ratePerNight: 450000,
+      totalAmount: 900000,
+      currency: "IDR",
+      createdAt: addDaysIso(baseToday, -26) + "T10:00:00.000Z",
+    },
+    {
+      id: "40000000-0000-4000-8000-000000000008",
+      reservationCode: "SEED-008",
+      guestId: "11111111-1111-4111-8111-111111111102",
+      roomTypeId: "10000000-0000-4000-8000-000000000002",
+      checkInDate: addDaysIso(baseToday, -20),
+      checkOutDate: addDaysIso(baseToday, -18),
+      nights: 2,
+      roomCount: 1,
+      adults: 2,
+      children: 0,
+      specialRequests: null,
+      status: "completed",
+      ratePerNight: 750000,
+      totalAmount: 1500000,
+      currency: "IDR",
+      createdAt: addDaysIso(baseToday, -21) + "T11:30:00.000Z",
+    },
+    {
+      id: "40000000-0000-4000-8000-000000000009",
+      reservationCode: "SEED-009",
+      guestId: "11111111-1111-4111-8111-111111111104",
+      roomTypeId: "10000000-0000-4000-8000-000000000003",
+      checkInDate: addDaysIso(baseToday, -15),
+      checkOutDate: addDaysIso(baseToday, -13),
+      nights: 2,
+      roomCount: 1,
+      adults: 3,
+      children: 1,
+      specialRequests: null,
+      status: "completed",
+      ratePerNight: 1500000,
+      totalAmount: 3000000,
+      currency: "IDR",
+      createdAt: addDaysIso(baseToday, -16) + "T09:15:00.000Z",
     },
   ];
 
@@ -697,6 +862,33 @@ function createInitialDemoState(): DemoStoreState {
       checkInDate: addDaysIso(baseToday, -5),
       checkOutDate: addDaysIso(baseToday, -2),
       releasedAt: addDaysIso(baseToday, -2) + "T12:00:00.000Z",
+      releaseReason: "Checked out",
+    },
+    {
+      id: "50000000-0000-4000-8000-000000000007",
+      reservationId: "40000000-0000-4000-8000-000000000007",
+      roomId: "20000000-0000-4000-8000-000000000101",
+      checkInDate: addDaysIso(baseToday, -25),
+      checkOutDate: addDaysIso(baseToday, -23),
+      releasedAt: addDaysIso(baseToday, -23) + "T12:00:00.000Z",
+      releaseReason: "Checked out",
+    },
+    {
+      id: "50000000-0000-4000-8000-000000000008",
+      reservationId: "40000000-0000-4000-8000-000000000008",
+      roomId: "20000000-0000-4000-8000-000000000201",
+      checkInDate: addDaysIso(baseToday, -20),
+      checkOutDate: addDaysIso(baseToday, -18),
+      releasedAt: addDaysIso(baseToday, -18) + "T12:00:00.000Z",
+      releaseReason: "Checked out",
+    },
+    {
+      id: "50000000-0000-4000-8000-000000000009",
+      reservationId: "40000000-0000-4000-8000-000000000009",
+      roomId: "20000000-0000-4000-8000-000000000301",
+      checkInDate: addDaysIso(baseToday, -15),
+      checkOutDate: addDaysIso(baseToday, -13),
+      releasedAt: addDaysIso(baseToday, -13) + "T12:00:00.000Z",
       releaseReason: "Checked out",
     },
   ];
@@ -762,9 +954,51 @@ function createInitialDemoState(): DemoStoreState {
       paidAt: null,
       notes: null,
     },
+    {
+      id: "60000000-0000-4000-8000-000000000007",
+      reservationId: "40000000-0000-4000-8000-000000000007",
+      amount: 900000,
+      currency: "IDR",
+      status: "paid",
+      method: "bank_transfer",
+      paidAt: addDaysIso(baseToday, -25) + "T14:00:00.000Z",
+      notes: null,
+    },
+    {
+      id: "60000000-0000-4000-8000-000000000008",
+      reservationId: "40000000-0000-4000-8000-000000000008",
+      amount: 1500000,
+      currency: "IDR",
+      status: "paid",
+      method: "ewallet",
+      paidAt: addDaysIso(baseToday, -20) + "T14:00:00.000Z",
+      notes: null,
+    },
+    {
+      id: "60000000-0000-4000-8000-000000000009",
+      reservationId: "40000000-0000-4000-8000-000000000009",
+      amount: 3000000,
+      currency: "IDR",
+      status: "paid",
+      method: "debit_card",
+      paidAt: addDaysIso(baseToday, -15) + "T14:00:00.000Z",
+      notes: null,
+    },
   ];
 
   const tasks: DemoStoreState["tasks"] = [
+    {
+      id: "80000000-0000-4000-8000-000000000101",
+      roomId: "20000000-0000-4000-8000-000000000101",
+      reservationId: "40000000-0000-4000-8000-000000000007",
+      taskType: "checkout_clean",
+      status: "clean",
+      assignedTo: "22222222-2222-4222-8222-222222222202",
+      notes: "Standard room turnover completed.",
+      startedAt: addDaysIso(baseToday, -23) + "T12:15:00.000Z",
+      completedAt: addDaysIso(baseToday, -23) + "T13:00:00.000Z",
+      createdAt: addDaysIso(baseToday, -23) + "T12:00:00.000Z",
+    },
     {
       id: "80000000-0000-4000-8000-000000000102",
       roomId: "20000000-0000-4000-8000-000000000102",
@@ -800,6 +1034,18 @@ function createInitialDemoState(): DemoStoreState {
       startedAt: addDaysIso(baseToday, -2) + "T12:15:00.000Z",
       completedAt: addDaysIso(baseToday, -2) + "T13:10:00.000Z",
       createdAt: addDaysIso(baseToday, -2) + "T12:00:00.000Z",
+    },
+    {
+      id: "80000000-0000-4000-8000-000000000201",
+      roomId: "20000000-0000-4000-8000-000000000201",
+      reservationId: "40000000-0000-4000-8000-000000000008",
+      taskType: "inspection",
+      status: "clean",
+      assignedTo: "22222222-2222-4222-8222-222222222202",
+      notes: "Pre-arrival Deluxe inspection ready.",
+      startedAt: addDaysIso(baseToday, -18) + "T12:15:00.000Z",
+      completedAt: addDaysIso(baseToday, -18) + "T12:45:00.000Z",
+      createdAt: addDaysIso(baseToday, -18) + "T12:00:00.000Z",
     },
   ];
 
@@ -1297,7 +1543,7 @@ export async function listRoomTypes(activeOnly = true): Promise<RoomTypeItem[]> 
     let rtQuery = client
       .from("room_types")
       .select(
-        "id, code, name, description, capacity, size_sqm, bed_type, is_active, room_type_facilities(facility:facilities(name))",
+        "id, code, name, description, capacity, size_sqm, bed_type, image_url, is_active, room_type_facilities(facility:facilities(name))",
       )
       .order("capacity", { ascending: true });
     if (activeOnly) rtQuery = rtQuery.eq("is_active", true);
@@ -1335,6 +1581,10 @@ export async function listRoomTypes(activeOnly = true): Promise<RoomTypeItem[]> 
             .filter(Boolean)
         : [];
       const code = String(rt.code);
+      const imageUrl =
+        typeof rt.image_url === "string" && rt.image_url.trim()
+          ? rt.image_url.trim()
+          : getRoomImageByCode(code);
       return {
         id: String(rt.id),
         code,
@@ -1346,7 +1596,7 @@ export async function listRoomTypes(activeOnly = true): Promise<RoomTypeItem[]> 
         ratePerNight: rateEntry?.rate ?? 450000,
         currency: rateEntry?.currency ?? "IDR",
         facilities: joinedFacilities,
-        image: getRoomImageByCode(code),
+        image: imageUrl,
         tag: getRoomTagByCode(code),
         isActive: Boolean(rt.is_active),
       };
@@ -1374,7 +1624,10 @@ export async function listFacilities(activeOnly = true): Promise<FacilityItem[]>
       category: f.category === "room" ? "room" : "hotel",
       icon: String(f.icon ?? "sparkles"),
       isActive: Boolean(f.is_active),
-      image: FACILITY_IMAGES[String(f.code)],
+      image:
+        typeof f.image_url === "string" && f.image_url.trim()
+          ? f.image_url.trim()
+          : FACILITY_IMAGES[String(f.code)],
     }));
   }
 
@@ -1398,54 +1651,47 @@ export async function getRoomTypeAvailability(input: {
 
   const client = getSupabaseClient();
   if (client) {
-    const { data: activeRooms, error } = await client
-      .from("rooms")
-      .select("id, room_type_id")
-      .eq("is_active", true);
-    if (error) {
-      throw new Error(resolveFriendlyError(error, "Unable to check room availability."));
-    }
-
-    const checks = await Promise.all(
-      (activeRooms ?? []).map(async (room) => {
-        const { data: available } = await client.rpc("check_room_availability", {
-          p_room_id: room.id,
+    const counts = await Promise.all(
+      eligibleTypes.map(async (rt) => {
+        const { data, error } = await client.rpc("get_room_type_available_count", {
+          p_room_type_id: rt.id,
           p_check_in: input.checkInDate,
           p_check_out: input.checkOutDate,
         });
-        return { roomTypeId: String(room.room_type_id), available: Boolean(available) };
+        if (error) {
+          throw new Error(resolveFriendlyError(error, "Unable to check room availability."));
+        }
+        return { roomTypeId: rt.id, available: Math.max(0, Number(data ?? 0)) };
       }),
     );
 
-    const counts = new Map<string, number>();
-    for (const item of checks) {
-      if (item.available) {
-        counts.set(item.roomTypeId, (counts.get(item.roomTypeId) ?? 0) + 1);
-      }
-    }
+    const countMap = new Map<string, number>(counts.map((c) => [c.roomTypeId, c.available]));
 
     return eligibleTypes.map((rt) => ({
       ...rt,
-      availableRooms: counts.get(rt.id) ?? 0,
+      availableRooms: countMap.get(rt.id) ?? 0,
     }));
   }
 
   const store = readDemoStore();
   return eligibleTypes.map((rt) => {
-    const availableCount = store.rooms.filter((room) => {
-      if (!room.isActive || room.roomTypeId !== rt.id) return false;
-      const hasOverlap = store.allocations.some(
-        (alloc) =>
-          alloc.roomId === room.id &&
-          alloc.releasedAt === null &&
-          alloc.checkInDate < input.checkOutDate &&
-          input.checkInDate < alloc.checkOutDate,
-      );
-      return !hasOverlap;
-    }).length;
+    const activeRoomCount = store.rooms.filter(
+      (room) => room.isActive && room.roomTypeId === rt.id,
+    ).length;
+    const bookedCount = store.reservations
+      .filter(
+        (res) =>
+          res.roomTypeId === rt.id &&
+          (res.status === "pending" ||
+            res.status === "confirmed" ||
+            res.status === "checked_in") &&
+          res.checkInDate < input.checkOutDate &&
+          input.checkInDate < res.checkOutDate,
+      )
+      .reduce((sum, res) => sum + res.roomCount, 0);
     return {
       ...rt,
-      availableRooms: availableCount,
+      availableRooms: Math.max(0, activeRoomCount - bookedCount),
     };
   });
 }
@@ -1566,6 +1812,7 @@ function mapSupabaseReservationRow(row: Record<string, unknown>): ReservationIte
           method: (pay.method as PaymentMethod | null) ?? null,
           paidAt: typeof pay.paid_at === "string" ? pay.paid_at : null,
           notes: typeof pay.notes === "string" ? pay.notes : null,
+          proofPath: typeof pay.proof_path === "string" ? pay.proof_path : null,
         }
       : null,
   };
@@ -1647,7 +1894,21 @@ export async function getReservationByIdOrCode(
     (r) =>
       r.id === cleanKey || r.reservationCode.toLowerCase() === cleanKey.toLowerCase(),
   );
-  return found ? buildDemoReservationItem(store, found) : null;
+  if (!found) {
+    return null;
+  }
+
+  const item = buildDemoReservationItem(store, found);
+  const session = getAuthSession();
+  if (session && isCustomerRole(session.role)) {
+    const isOwner =
+      (session.id && item.guestId === session.id) ||
+      item.guestEmail.toLowerCase() === session.email.toLowerCase();
+    if (!isOwner) {
+      return null;
+    }
+  }
+  return item;
 }
 
 export async function createReservation(input: {
@@ -1708,17 +1969,21 @@ export async function createReservation(input: {
     );
   }
 
-  const availableUnits = store.rooms.filter((room) => {
-    if (!room.isActive || room.roomTypeId !== rt.id) return false;
-    const hasOverlap = store.allocations.some(
-      (alloc) =>
-        alloc.roomId === room.id &&
-        alloc.releasedAt === null &&
-        alloc.checkInDate < input.checkOutDate &&
-        input.checkInDate < alloc.checkOutDate,
-    );
-    return !hasOverlap;
-  }).length;
+  const activeRoomsCount = store.rooms.filter(
+    (room) => room.isActive && room.roomTypeId === rt.id,
+  ).length;
+  const bookedUnits = store.reservations
+    .filter(
+      (res) =>
+        res.roomTypeId === rt.id &&
+        (res.status === "pending" ||
+          res.status === "confirmed" ||
+          res.status === "checked_in") &&
+        res.checkInDate < input.checkOutDate &&
+        input.checkInDate < res.checkOutDate,
+    )
+    .reduce((sum, res) => sum + res.roomCount, 0);
+  const availableUnits = Math.max(0, activeRoomsCount - bookedUnits);
   if (availableUnits < roomCount) {
     throw new Error(
       availableUnits === 0
@@ -1786,14 +2051,24 @@ export async function submitOwnPayment(input: {
   reservationId: string;
   method: PaymentMethod;
   notes?: string | null;
-  proofDataUrl?: string | null;
+  proofFile?: File | null;
+  proofPath?: string | null;
 }): Promise<PaymentRecordItem> {
+  let resolvedProofPath = input.proofPath?.trim() || null;
+  if (resolvedProofPath && /^data:/i.test(resolvedProofPath)) {
+    throw new Error("Base64 data URLs are not allowed for payment proofs.");
+  }
+  if (input.proofFile) {
+    resolvedProofPath = await uploadPaymentProof(input.reservationId, input.proofFile);
+  }
+
   const client = getSupabaseClient();
   if (client) {
     const { data, error } = await client.rpc("submit_own_payment", {
       p_reservation_id: input.reservationId,
       p_method: input.method,
       p_notes: input.notes?.trim() || null,
+      p_proof_path: resolvedProofPath,
     });
     if (error || !data) {
       throw new Error(resolveFriendlyError(error, "Unable to submit payment details."));
@@ -1808,6 +2083,7 @@ export async function submitOwnPayment(input: {
       method: (row.method as PaymentMethod | null) ?? null,
       paidAt: typeof row.paid_at === "string" ? row.paid_at : null,
       notes: typeof row.notes === "string" ? row.notes : null,
+      proofPath: typeof row.proof_path === "string" ? row.proof_path : null,
     };
   }
 
@@ -1830,8 +2106,8 @@ export async function submitOwnPayment(input: {
   if (input.notes?.trim()) {
     payment.notes = input.notes.trim();
   }
-  if (input.proofDataUrl) {
-    payment.proofDataUrl = input.proofDataUrl;
+  if (resolvedProofPath) {
+    payment.proofPath = resolvedProofPath;
   }
   writeDemoStore(store);
   return { ...payment };
@@ -2430,6 +2706,7 @@ export async function saveRoomTypeAndRate(input: {
   bedType: string;
   ratePerNight: number;
   facilities: string[];
+  imageUrl?: string | null;
 }): Promise<void> {
   const name = input.name.trim();
   if (!name || !input.description.trim()) {
@@ -2437,6 +2714,9 @@ export async function saveRoomTypeAndRate(input: {
   }
   if (!Number.isFinite(input.ratePerNight) || input.ratePerNight <= 0) {
     throw new Error("Rate per night must be greater than 0.");
+  }
+  if (input.imageUrl && /^data:/i.test(input.imageUrl.trim())) {
+    throw new Error("Base64 data URLs are not allowed for room images.");
   }
 
   const code = name
@@ -2447,16 +2727,22 @@ export async function saveRoomTypeAndRate(input: {
   const client = getSupabaseClient();
   if (client) {
     let typeId = input.id;
+    const cleanImageUrl =
+      input.imageUrl !== undefined ? input.imageUrl?.trim() || null : undefined;
     if (typeId) {
+      const updatePayload: Record<string, unknown> = {
+        name,
+        description: input.description.trim(),
+        capacity: input.capacity,
+        size_sqm: input.sizeSqm,
+        bed_type: input.bedType.trim() || "King",
+      };
+      if (cleanImageUrl !== undefined) {
+        updatePayload.image_url = cleanImageUrl;
+      }
       const { error } = await client
         .from("room_types")
-        .update({
-          name,
-          description: input.description.trim(),
-          capacity: input.capacity,
-          size_sqm: input.sizeSqm,
-          bed_type: input.bedType.trim() || "King",
-        })
+        .update(updatePayload)
         .eq("id", typeId);
       if (error) throw new Error(resolveFriendlyError(error, "Unable to update room type."));
     } else {
@@ -2469,6 +2755,7 @@ export async function saveRoomTypeAndRate(input: {
           capacity: input.capacity,
           size_sqm: input.sizeSqm,
           bed_type: input.bedType.trim() || "King",
+          image_url: cleanImageUrl ?? null,
           is_active: true,
         })
         .select("id")
@@ -2622,6 +2909,9 @@ export async function saveRoomTypeAndRate(input: {
     target.bedType = input.bedType.trim() || "King";
     target.ratePerNight = input.ratePerNight;
     target.facilities = input.facilities;
+    if (input.imageUrl?.trim()) {
+      target.image = input.imageUrl.trim();
+    }
 
     for (const room of store.rooms) {
       if (room.roomTypeId === target.id) {
@@ -2640,7 +2930,7 @@ export async function saveRoomTypeAndRate(input: {
       ratePerNight: input.ratePerNight,
       currency: "IDR",
       facilities: input.facilities,
-      image: getRoomImageByCode(code),
+      image: input.imageUrl?.trim() || getRoomImageByCode(code),
       tag: "CURATED STAY",
       isActive: true,
     });
@@ -2912,8 +3202,8 @@ export async function getRevenueReport(input: {
   to: string;
 }): Promise<RevenueReportData> {
   const session = getAuthSession();
-  if (!isSuperAdminRole(session?.role)) {
-    throw new Error("Financial revenue reports are restricted to Super Admin.");
+  if (!isAdminRole(session?.role)) {
+    throw new Error("Transaction and revenue reports are restricted to Administrators.");
   }
 
   const exclusiveEnd = addDaysIso(input.to, 1);
@@ -2921,17 +3211,30 @@ export async function getRevenueReport(input: {
 
   const matchingReservations = reservations.filter((r) => {
     if (r.status === "cancelled") return false;
-    return r.checkInDate <= input.to && r.checkOutDate >= input.from;
+    const createdDay = r.createdAt.slice(0, 10);
+    return createdDay >= input.from && createdDay < exclusiveEnd;
   });
 
   const client = getSupabaseClient();
   if (client) {
-    const { error } = await client.rpc("report_revenue", {
+    const { data, error } = await client.rpc("report_revenue", {
       p_from: input.from,
       p_to: exclusiveEnd,
     });
     if (error) {
       throw new Error(resolveFriendlyError(error, "Unable to load revenue report."));
+    }
+    if (data && typeof data === "object") {
+      const obj = data as Record<string, unknown>;
+      return {
+        from: input.from,
+        to: input.to,
+        reservationsCreated: Number(obj.reservations_created ?? matchingReservations.length),
+        grossReservationValue: Number(obj.gross_reservation_value ?? 0),
+        paidAmount: Number(obj.paid_amount ?? 0),
+        unpaidAmount: Number(obj.unpaid_amount ?? 0),
+        transactions: matchingReservations,
+      };
     }
   }
 

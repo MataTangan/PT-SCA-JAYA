@@ -92,7 +92,7 @@ join public.permissions p on p.code = any (
       'reservation.read', 'reservation.create', 'reservation.manage', 'reservation.cancel',
       'availability.read', 'allocation.manage', 'checkin.manage', 'checkout.manage',
       'payment.read', 'payment.manage', 'housekeeping.read', 'housekeeping.update',
-      'report.read'
+      'report.read', 'report.financial'
     ]
     else (select array_agg(code) from public.permissions)
   end
@@ -233,51 +233,56 @@ where p.id = d.id;
 -- Room types
 -- ---------------------------------------------------------------------------
 insert into public.room_types (
-  id, code, name, description, capacity, size_sqm, bed_type
+  id, code, name, description, capacity, size_sqm, bed_type, image_url
 ) values
   (
     '10000000-0000-4000-8000-000000000001', 'standard', 'Standard',
-    'A simple, comfortable room for solo travellers and couples.', 2, 24.00, 'Twin'
+    'A simple, comfortable room for solo travellers and couples.', 2, 24.00, 'Twin',
+    'https://images.unsplash.com/photo-1611892440504-42a792e24d32?w=1000&q=90'
   ),
   (
     '10000000-0000-4000-8000-000000000002', 'deluxe', 'Deluxe',
-    'A larger room with a seating area and a king-size bed.', 3, 34.00, 'King'
+    'A larger room with a seating area and a king-size bed.', 3, 34.00, 'King',
+    'https://images.unsplash.com/photo-1590490360182-c33d57733427?w=1000&q=90'
   ),
   (
     '10000000-0000-4000-8000-000000000003', 'suite', 'Suite',
-    'A premium suite with a separate living room.', 4, 56.00, 'King'
+    'A premium suite with a separate living room.', 4, 56.00, 'King',
+    'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?w=1000&q=90'
   )
 on conflict (code) do update
 set name = excluded.name,
     description = excluded.description,
     capacity = excluded.capacity,
     size_sqm = excluded.size_sqm,
-    bed_type = excluded.bed_type;
+    bed_type = excluded.bed_type,
+    image_url = excluded.image_url;
 
 -- ---------------------------------------------------------------------------
 -- Facilities
 -- ---------------------------------------------------------------------------
-insert into public.facilities (code, name, description, category, icon) values
-  ('restaurant', 'Restaurant', 'On-site dining for breakfast, lunch, and dinner.', 'hotel', 'utensils'),
-  ('swimming_pool', 'Swimming Pool', 'Outdoor pool for guests.', 'hotel', 'waves'),
-  ('fitness_center', 'Fitness Center', 'Exercise equipment and training space.', 'hotel', 'dumbbell'),
-  ('meeting_room', 'Meeting Room', 'Space for meetings and business events.', 'hotel', 'presentation'),
-  ('parking_area', 'Parking Area', 'Parking for hotel guests.', 'hotel', 'car'),
-  ('front_desk_24h', '24-Hour Front Desk', 'Reception assistance around the clock.', 'hotel', 'concierge-bell'),
-  ('ac', 'Air Conditioning', 'Individual air conditioning.', 'room', 'wind'),
-  ('tv', 'Television', 'In-room television.', 'room', 'tv'),
-  ('wifi', 'Wi-Fi', 'Complimentary internet access.', 'room', 'wifi'),
-  ('private_bathroom', 'Private Bathroom', 'En-suite bathroom.', 'room', 'bath'),
-  ('work_desk', 'Work Desk', 'Desk for working or studying.', 'room', 'laptop'),
-  ('seating_area', 'Seating Area', 'Lounge seating inside the room.', 'room', 'armchair'),
-  ('living_room', 'Separate Living Room', 'Separate living area in the suite.', 'room', 'sofa'),
-  ('king_bed', 'King Bed', 'King-size bed.', 'room', 'bed-double'),
-  ('twin_bed', 'Twin Beds', 'Two single beds.', 'room', 'bed-single')
+insert into public.facilities (code, name, description, category, icon, image_url) values
+  ('restaurant', 'Restaurant', 'On-site dining for breakfast, lunch, and dinner.', 'hotel', 'utensils', 'https://images.unsplash.com/photo-1414235077428-338989a2e8c0?w=900&q=85'),
+  ('swimming_pool', 'Swimming Pool', 'Outdoor pool for guests.', 'hotel', 'waves', 'https://images.unsplash.com/photo-1576013551627-0cc20b96c2a7?w=900&q=85'),
+  ('fitness_center', 'Fitness Center', 'Exercise equipment and training space.', 'hotel', 'dumbbell', 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=900&q=85'),
+  ('meeting_room', 'Meeting Room', 'Space for meetings and business events.', 'hotel', 'presentation', 'https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=900&q=85'),
+  ('parking_area', 'Parking Area', 'Parking for hotel guests.', 'hotel', 'car', null),
+  ('front_desk_24h', '24-Hour Front Desk', 'Reception assistance around the clock.', 'hotel', 'concierge-bell', null),
+  ('ac', 'Air Conditioning', 'Individual air conditioning.', 'room', 'wind', null),
+  ('tv', 'Television', 'In-room television.', 'room', 'tv', null),
+  ('wifi', 'Wi-Fi', 'Complimentary internet access.', 'room', 'wifi', null),
+  ('private_bathroom', 'Private Bathroom', 'En-suite bathroom.', 'room', 'bath', null),
+  ('work_desk', 'Work Desk', 'Desk for working or studying.', 'room', 'laptop', null),
+  ('seating_area', 'Seating Area', 'Lounge seating inside the room.', 'room', 'armchair', null),
+  ('living_room', 'Separate Living Room', 'Separate living area in the suite.', 'room', 'sofa', null),
+  ('king_bed', 'King Bed', 'King-size bed.', 'room', 'bed-double', null),
+  ('twin_bed', 'Twin Beds', 'Two single beds.', 'room', 'bed-single', null)
 on conflict (code) do update
 set name = excluded.name,
     description = excluded.description,
     category = excluded.category,
-    icon = excluded.icon;
+    icon = excluded.icon,
+    image_url = excluded.image_url;
 
 insert into public.room_type_facilities (room_type_id, facility_id)
 select rt.id, f.id
@@ -346,6 +351,9 @@ on conflict (id) do nothing;
 -- SEED-004 completed past stay, room 103 released, paid
 -- SEED-005 cancelled past stay, room 301 released, unpaid
 -- SEED-006 pending future stay (user@hotel-sca.test)
+-- SEED-007 completed past stay, room 101 released, paid
+-- SEED-008 completed past stay, room 201 released, paid
+-- SEED-009 completed past stay, room 301 released, paid
 -- ---------------------------------------------------------------------------
 insert into public.reservations (
   id, reservation_code, guest_id, room_type_id, check_in_date, check_out_date,
@@ -387,6 +395,24 @@ insert into public.reservations (
     '11111111-1111-4111-8111-111111111104', '10000000-0000-4000-8000-000000000001',
     current_date + 20, current_date + 22, 2, 1, 1, 0, 'pending', 450000.00, 900000.00,
     '11111111-1111-4111-8111-111111111104'
+  ),
+  (
+    '40000000-0000-4000-8000-000000000007', 'SEED-007',
+    '11111111-1111-4111-8111-111111111101', '10000000-0000-4000-8000-000000000001',
+    current_date - 25, current_date - 23, 2, 1, 2, 0, 'confirmed', 450000.00, 900000.00,
+    '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '40000000-0000-4000-8000-000000000008', 'SEED-008',
+    '11111111-1111-4111-8111-111111111102', '10000000-0000-4000-8000-000000000002',
+    current_date - 20, current_date - 18, 2, 1, 2, 0, 'confirmed', 750000.00, 1500000.00,
+    '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '40000000-0000-4000-8000-000000000009', 'SEED-009',
+    '11111111-1111-4111-8111-111111111104', '10000000-0000-4000-8000-000000000003',
+    current_date - 15, current_date - 13, 2, 1, 3, 1, 'confirmed', 1500000.00, 3000000.00,
+    '22222222-2222-4222-8222-222222222201'
   )
 on conflict (id) do nothing;
 
@@ -414,6 +440,21 @@ insert into public.reservation_rooms (
     '50000000-0000-4000-8000-000000000005', '40000000-0000-4000-8000-000000000005',
     '20000000-0000-4000-8000-000000000301', current_date, current_date + 1, 1,
     1.00, 1.00, '11111111-1111-4111-8111-111111111102'
+  ),
+  (
+    '50000000-0000-4000-8000-000000000007', '40000000-0000-4000-8000-000000000007',
+    '20000000-0000-4000-8000-000000000101', current_date, current_date + 1, 1,
+    1.00, 1.00, '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '50000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000008',
+    '20000000-0000-4000-8000-000000000201', current_date, current_date + 1, 1,
+    1.00, 1.00, '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '50000000-0000-4000-8000-000000000009', '40000000-0000-4000-8000-000000000009',
+    '20000000-0000-4000-8000-000000000301', current_date, current_date + 1, 1,
+    1.00, 1.00, '22222222-2222-4222-8222-222222222201'
   )
 on conflict (id) do nothing;
 
@@ -424,11 +465,21 @@ where id = '40000000-0000-4000-8000-000000000003';
 
 update public.reservations
 set status = 'checked_in'
-where id = '40000000-0000-4000-8000-000000000004';
+where id in (
+  '40000000-0000-4000-8000-000000000004',
+  '40000000-0000-4000-8000-000000000007',
+  '40000000-0000-4000-8000-000000000008',
+  '40000000-0000-4000-8000-000000000009'
+);
 
 update public.reservations
 set status = 'completed'
-where id = '40000000-0000-4000-8000-000000000004';
+where id in (
+  '40000000-0000-4000-8000-000000000004',
+  '40000000-0000-4000-8000-000000000007',
+  '40000000-0000-4000-8000-000000000008',
+  '40000000-0000-4000-8000-000000000009'
+);
 
 update public.reservations
 set status = 'cancelled',
@@ -445,6 +496,21 @@ update public.reservation_rooms
 set released_at = now() - interval '3 days',
     release_reason = 'Reservation cancelled'
 where id = '50000000-0000-4000-8000-000000000005';
+
+update public.reservation_rooms
+set released_at = now() - interval '23 days',
+    release_reason = 'Checked out'
+where id = '50000000-0000-4000-8000-000000000007';
+
+update public.reservation_rooms
+set released_at = now() - interval '18 days',
+    release_reason = 'Checked out'
+where id = '50000000-0000-4000-8000-000000000008';
+
+update public.reservation_rooms
+set released_at = now() - interval '13 days',
+    release_reason = 'Checked out'
+where id = '50000000-0000-4000-8000-000000000009';
 
 -- ---------------------------------------------------------------------------
 -- Payments
@@ -478,6 +544,21 @@ insert into public.payments (
   (
     '60000000-0000-4000-8000-000000000006', '40000000-0000-4000-8000-000000000006',
     900000.00, 'IDR', 'unpaid', null, null, null
+  ),
+  (
+    '60000000-0000-4000-8000-000000000007', '40000000-0000-4000-8000-000000000007',
+    900000.00, 'IDR', 'paid', 'bank_transfer', now() - interval '25 days',
+    '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '60000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000008',
+    1500000.00, 'IDR', 'paid', 'ewallet', now() - interval '20 days',
+    '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '60000000-0000-4000-8000-000000000009', '40000000-0000-4000-8000-000000000009',
+    3000000.00, 'IDR', 'paid', 'debit_card', now() - interval '15 days',
+    '22222222-2222-4222-8222-222222222201'
   )
 on conflict (id) do nothing;
 
@@ -498,6 +579,24 @@ insert into public.stay_records (
     '50000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000103',
     now() - interval '10 days', '22222222-2222-4222-8222-222222222201',
     now() - interval '7 days', '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '70000000-0000-4000-8000-000000000007', '40000000-0000-4000-8000-000000000007',
+    '50000000-0000-4000-8000-000000000007', '20000000-0000-4000-8000-000000000101',
+    now() - interval '25 days', '22222222-2222-4222-8222-222222222201',
+    now() - interval '23 days', '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '70000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000008',
+    '50000000-0000-4000-8000-000000000008', '20000000-0000-4000-8000-000000000201',
+    now() - interval '20 days', '22222222-2222-4222-8222-222222222201',
+    now() - interval '18 days', '22222222-2222-4222-8222-222222222201'
+  ),
+  (
+    '70000000-0000-4000-8000-000000000009', '40000000-0000-4000-8000-000000000009',
+    '50000000-0000-4000-8000-000000000009', '20000000-0000-4000-8000-000000000301',
+    now() - interval '15 days', '22222222-2222-4222-8222-222222222201',
+    now() - interval '13 days', '22222222-2222-4222-8222-222222222201'
   )
 on conflict (id) do nothing;
 
@@ -520,6 +619,12 @@ insert into public.housekeeping_tasks (
   started_at, completed_at
 ) values
   (
+    '80000000-0000-4000-8000-000000000101', '20000000-0000-4000-8000-000000000101',
+    '40000000-0000-4000-8000-000000000007', 'checkout_clean', 'clean',
+    '22222222-2222-4222-8222-222222222202', 'Standard room turnover completed.',
+    '22222222-2222-4222-8222-222222222201', now() - interval '23 days', now() - interval '22 days'
+  ),
+  (
     '80000000-0000-4000-8000-000000000102', '20000000-0000-4000-8000-000000000102',
     null, 'deep_clean', 'dirty', '22222222-2222-4222-8222-222222222202',
     'Deep clean after maintenance.', '22222222-2222-4222-8222-222222222203', null, null
@@ -529,6 +634,12 @@ insert into public.housekeeping_tasks (
     '40000000-0000-4000-8000-000000000004', 'checkout_clean', 'clean',
     '22222222-2222-4222-8222-222222222202', 'Post check-out cleaning.',
     '22222222-2222-4222-8222-222222222201', now() - interval '7 days', now() - interval '6 days'
+  ),
+  (
+    '80000000-0000-4000-8000-000000000201', '20000000-0000-4000-8000-000000000201',
+    '40000000-0000-4000-8000-000000000008', 'inspection', 'clean',
+    '22222222-2222-4222-8222-222222222202', 'Pre-arrival Deluxe inspection ready.',
+    '22222222-2222-4222-8222-222222222203', now() - interval '18 days', now() - interval '17 days'
   ),
   (
     '80000000-0000-4000-8000-000000000301', '20000000-0000-4000-8000-000000000301',

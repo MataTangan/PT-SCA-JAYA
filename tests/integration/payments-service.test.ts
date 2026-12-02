@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPaymentsService } from "../../src/backend/modules/payments/service";
-import { AuthorizationError, ConflictError, NotFoundError } from "../../src/backend/shared/errors";
+import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from "../../src/backend/shared/errors";
 import { createMockSupabase } from "../helpers/mock-supabase";
 
 const reservationId = "40000000-0000-4000-8000-000000000001";
@@ -68,6 +68,42 @@ describe("payments service", () => {
       p_method: "bank_transfer",
       p_notes: "BCA ref 123",
     });
+  });
+
+  it("forwards proofPath to submit_own_payment RPC and rejects Base64 data URLs", async () => {
+    const proofPath = `${reservationId}/1700000000-receipt.png`;
+    const mock = createMockSupabase({
+      rpc: {
+        submit_own_payment: {
+          data: { ...payment, method: "bank_transfer", proof_path: proofPath },
+          error: null,
+        },
+      },
+    });
+    const service = createPaymentsService(mock.client);
+
+    const updated = await service.submitOwnPayment({
+      reservationId,
+      method: "bank_transfer",
+      notes: "Uploaded receipt",
+      proofPath,
+    });
+
+    expect(updated.proof_path).toBe(proofPath);
+    expect(mock.rpcCalls("submit_own_payment")[0]?.args).toEqual({
+      p_reservation_id: reservationId,
+      p_method: "bank_transfer",
+      p_notes: "Uploaded receipt",
+      p_proof_path: proofPath,
+    });
+
+    await expect(
+      service.submitOwnPayment({
+        reservationId,
+        method: "bank_transfer",
+        proofPath: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("rejects a missing reservation", async () => {

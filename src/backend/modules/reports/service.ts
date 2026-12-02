@@ -3,7 +3,7 @@ import type { Database } from "../../../shared/types/database.types";
 import type { OccupancyReport, RevenueReport } from "../../../shared/types/domain";
 import { reportRangeSchema, type ReportRangeInput } from "../../../shared/schemas";
 import { mapSupabaseError } from "../../shared/errors";
-import { requireAdmin, requireStaff, requireSuperAdmin } from "../../shared/utils/auth";
+import { requireAdmin, requireStaff } from "../../shared/utils/auth";
 import { parseInput } from "../../shared/validators";
 import type { TodaySummary } from "./types";
 
@@ -49,10 +49,7 @@ export function createReportsService(client: SupabaseClient<Database>): ReportSe
 
     async getRevenueReport(input) {
       const parsed = parseInput(reportRangeSchema, input);
-      await requireSuperAdmin(
-        client,
-        "Only super administrators can read financial revenue reports",
-      );
+      await requireAdmin(client, "Only admin or superadmin can read financial revenue reports");
       try {
         return await repository.revenue(parsed);
       } catch (error) {

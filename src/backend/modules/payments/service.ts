@@ -39,6 +39,7 @@ export function createPaymentsService(client: SupabaseClient<Database>) {
           reservationId: parsed.reservationId,
           method: parsed.method,
           notes: parsed.notes ?? null,
+          ...(parsed.proofPath !== undefined ? { proofPath: parsed.proofPath } : {}),
         });
       } catch (error) {
         throw mapSupabaseError(error);

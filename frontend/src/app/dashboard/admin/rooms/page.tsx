@@ -14,13 +14,16 @@ import {
   listRooms,
   saveRoomTypeAndRate,
   saveRoomUnit,
+  uploadRoomTypeImage,
   useHotelRefreshSignal,
+  validateRoomImageFile,
   type HousekeepingStatus,
   type OccupancyStatus,
   type RoomTypeItem,
   type RoomUnitItem,
 } from "@/lib/hotelService";
 import { canDeleteResources, canOverrideSystemPricing, useAuthSession } from "@/lib/rbac";
+import { isSupabaseConfigured } from "@/lib/supabaseClient";
 
 type ActiveTab = "unit" | "type";
 type RoomFilterValue = "all" | "available" | "occupied" | "reserved" | "inactive";
@@ -124,6 +127,15 @@ export default function AdminRoomsPage() {
     facilities: "",
     ratePerNight: "",
   });
+  const [typeImageFile, setTypeImageFile] = useState<File | null>(null);
+  const [typeImagePreviewUrl, setTypeImagePreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!typeImagePreviewUrl) return;
+    return () => {
+      URL.revokeObjectURL(typeImagePreviewUrl);
+    };
+  }, [typeImagePreviewUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -318,6 +330,8 @@ export default function AdminRoomsPage() {
   function openAddType() {
     setEditingType(null);
     setModalError("");
+    setTypeImageFile(null);
+    setTypeImagePreviewUrl(null);
     setTypeForm({
       name: "",
       description: "",
@@ -333,6 +347,8 @@ export default function AdminRoomsPage() {
   function openEditType(type: RoomTypeItem) {
     setEditingType(type);
     setModalError("");
+    setTypeImageFile(null);
+    setTypeImagePreviewUrl(null);
     setTypeForm({
       name: type.name,
       description: type.description,
@@ -394,6 +410,12 @@ export default function AdminRoomsPage() {
 
     setSubmitting(true);
     try {
+      let uploadedImageUrl: string | undefined;
+      if (typeImageFile) {
+        validateRoomImageFile(typeImageFile);
+        uploadedImageUrl = await uploadRoomTypeImage(editingType?.code ?? name, typeImageFile);
+      }
+
       await saveRoomTypeAndRate({
         id: editingType?.id,
         name,
@@ -403,6 +425,7 @@ export default function AdminRoomsPage() {
         bedType: bedType || "Queen Bed",
         ratePerNight,
         facilities,
+        ...(uploadedImageUrl ? { imageUrl: uploadedImageUrl } : {}),
       });
       await refreshInventory();
       setShowTypeModal(false);
@@ -1085,6 +1108,52 @@ export default function AdminRoomsPage() {
                   placeholder="Example: 650000"
                   className="min-h-[44px] w-full rounded-xl border border-[#DED8CE] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#C6A46A]"
                 />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-[#192B35]">
+                  Room Photo (Optional · PNG, JPG, WEBP · max 5 MB)
+                </label>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] || null;
+                    setModalError("");
+                    if (!file) {
+                      setTypeImageFile(null);
+                      setTypeImagePreviewUrl(null);
+                      return;
+                    }
+                    if (!isSupabaseConfigured()) {
+                      event.target.value = "";
+                      setTypeImageFile(null);
+                      setTypeImagePreviewUrl(null);
+                      setModalError(
+                        "Room photo uploads require Supabase Storage configuration.",
+                      );
+                      return;
+                    }
+                    try {
+                      validateRoomImageFile(file);
+                      setTypeImageFile(file);
+                      setTypeImagePreviewUrl(URL.createObjectURL(file));
+                    } catch (err) {
+                      event.target.value = "";
+                      setTypeImageFile(null);
+                      setTypeImagePreviewUrl(null);
+                      setModalError(
+                        err instanceof Error ? err.message : "Invalid room photo selected.",
+                      );
+                    }
+                  }}
+                  className="block w-full rounded-xl border border-[#DED8CE] bg-white px-3 py-2 text-xs text-[#192B35] file:mr-3 file:rounded-lg file:border-0 file:bg-[#F5F0E8] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#192B35]"
+                />
+                {typeImagePreviewUrl && (
+                  <p className="mt-1.5 text-xs text-[#35553A]">
+                    Selected photo: {typeImageFile?.name} (ready to upload to Supabase Storage)
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col-reverse justify-end gap-3 pt-4 sm:flex-row">

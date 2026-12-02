@@ -252,11 +252,10 @@ select ok(
   'an administrator can read occupancy reports'
 );
 
-select throws_ok(
-  $$ select public.report_revenue(current_date, current_date + 30) $$,
-  '42501',
-  null,
-  'an administrator cannot read financial revenue reports'
+select ok(
+  (select public.report_revenue(current_date - 30, current_date + 30))
+    ? 'gross_reservation_value',
+  'an administrator can read financial revenue reports'
 );
 
 select throws_ok(

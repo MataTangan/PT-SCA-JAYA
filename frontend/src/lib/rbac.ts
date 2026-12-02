@@ -60,7 +60,7 @@ export const SEEDED_ROLE_ACCOUNTS: readonly SeededRoleAccount[] = [
     email: "admin@hotel-sca.test",
     accountName: "Dewi Anggraini",
     accessNote:
-      "Daily hotel operations, rooms, rates, operational occupancy reports, and customer accounts.",
+      "Daily hotel operations, rooms, rates, operational occupancy & transaction reports, and customer accounts.",
   },
   {
     role: "receptionist",
@@ -204,7 +204,7 @@ export function canManageRolesAndPermissions(role: RoleSlug | string | null | un
 }
 
 export function canViewFinancialReports(role: RoleSlug | string | null | undefined): boolean {
-  return isSuperAdminRole(role);
+  return isAdminRole(role);
 }
 
 export function canOverrideSystemPricing(role: RoleSlug | string | null | undefined): boolean {

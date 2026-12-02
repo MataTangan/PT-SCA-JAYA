@@ -232,7 +232,7 @@ export default function AdminDashboard() {
                   {loading ? "..." : formatRupiah(totalPaidAmount)}
                 </p>
 
-                <p className="mt-1 text-xs text-[#6E655A]">Confirmed Paid Revenue (Super Admin)</p>
+                <p className="mt-1 text-xs text-[#6E655A]">Confirmed Paid Revenue</p>
 
                 <div className="mt-6 grid grid-cols-2 gap-3 border-t border-[#E2D8C8] pt-4 sm:mt-7 sm:gap-4 sm:pt-5">
                   <div>

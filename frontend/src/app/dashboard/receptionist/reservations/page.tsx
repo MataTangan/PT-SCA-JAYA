@@ -13,6 +13,7 @@ import {
   findAvailablePhysicalRooms,
   formatRupiah,
   formatShortDate,
+  getPaymentProofSignedUrl,
   listReservations,
   releaseRoom,
   useHotelRefreshSignal,
@@ -61,6 +62,9 @@ export default function ReservationPage() {
   const [modalError, setModalError] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -175,6 +179,34 @@ export default function ReservationPage() {
     setModalError("");
     setConfirmCancel(false);
     setShowReceipt(false);
+    setReceiptUrl(null);
+    setReceiptLoading(false);
+    setReceiptError("");
+  }
+
+  async function handleToggleReceiptView() {
+    const proofPath = selectedReservation?.payment?.proofPath;
+    if (!proofPath) return;
+
+    if (showReceipt) {
+      setShowReceipt(false);
+      return;
+    }
+
+    setShowReceipt(true);
+    setReceiptLoading(true);
+    setReceiptError("");
+    setReceiptUrl(null);
+    try {
+      const signed = await getPaymentProofSignedUrl(proofPath);
+      setReceiptUrl(signed);
+    } catch (err) {
+      setReceiptError(
+        err instanceof Error ? err.message : "Unable to load uploaded receipt.",
+      );
+    } finally {
+      setReceiptLoading(false);
+    }
   }
 
   async function reloadList() {
@@ -746,11 +778,11 @@ export default function ReservationPage() {
                         Reference: {selectedReservation.payment.notes}
                       </p>
                     )}
-                    {selectedReservation.payment?.proofDataUrl && (
+                    {selectedReservation.payment?.proofPath && (
                       <div className="mt-2">
                         <button
                           type="button"
-                          onClick={() => setShowReceipt((prev) => !prev)}
+                          onClick={handleToggleReceiptView}
                           className="text-xs font-semibold text-[#785E33] underline underline-offset-2 hover:text-[#192B35]"
                         >
                           {showReceipt ? "Hide Uploaded Receipt" : "View Uploaded Receipt"}
@@ -777,19 +809,46 @@ export default function ReservationPage() {
                   )}
                 </div>
 
-                {showReceipt && selectedReservation.payment?.proofDataUrl && (
+                {showReceipt && selectedReservation.payment?.proofPath && (
                   <div className="mt-4 rounded-xl border border-[#E2D8C8] bg-[#FAF8F4] p-3">
                     <p className="mb-2 text-[11px] font-semibold text-[#785E33]">
                       Uploaded Transfer Receipt
                     </p>
-                    <Image
-                      src={selectedReservation.payment.proofDataUrl}
-                      alt="Uploaded payment receipt"
-                      width={480}
-                      height={320}
-                      unoptimized
-                      className="max-h-72 w-auto rounded-lg border border-[#E2D8C8] object-contain"
-                    />
+                    {receiptLoading ? (
+                      <p className="text-xs text-gray-600">Loading receipt from storage...</p>
+                    ) : receiptError ? (
+                      <p role="alert" className="text-xs text-[#9F3D31]">
+                        {receiptError}
+                      </p>
+                    ) : receiptUrl ? (
+                      selectedReservation.payment.proofPath.toLowerCase().endsWith(".pdf") ? (
+                        <a
+                          href={receiptUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[44px] items-center rounded-xl bg-[#192B35] px-4 text-xs font-semibold text-[#E5CC9F] transition hover:bg-[#304650]"
+                        >
+                          Open PDF Receipt in New Tab →
+                        </a>
+                      ) : (
+                        <Image
+                          src={receiptUrl}
+                          alt="Uploaded payment receipt"
+                          width={480}
+                          height={320}
+                          unoptimized
+                          className="max-h-72 w-auto rounded-lg border border-[#E2D8C8] object-contain"
+                        />
+                      )
+                    ) : (
+                      <p className="text-xs text-gray-600">
+                        Demo mode active — receipt metadata recorded at{" "}
+                        <code className="rounded bg-[#EFE9DE] px-1.5 py-0.5 text-[11px]">
+                          {selectedReservation.payment.proofPath}
+                        </code>
+                        . Connect Supabase Storage to preview private receipt files.
+                      </p>
+                    )}
                   </div>
                 )}
               </section>
